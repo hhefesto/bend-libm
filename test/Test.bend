@@ -3,12 +3,13 @@ import ../../bend-collections/src/math/f64.bend as D
 import ../Hex.bend as H
 import ../Exp.bend as E
 import ../Log.bend as L
+import ../Pow.bend as P
 
 # bend-libm against the machine's libm, in one process:
 #
 #   bend test/Test.bend -o t && GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA ./t <fn> <count> <seed>
 #
-# <fn> is exp or log. Draws <count> arguments for <fn> (a pseudo-random mix:
+# <fn> is exp, log or pow. Draws <count> arguments for <fn> (a pseudo-random mix:
 # the useful range, tiny arguments, the edges of glibc's branches, and raw
 # bit patterns, so subnormals, infinities and NaN come too), and compares
 # bend-libm's answer with glibc's bit for bit (any NaN equals any NaN: the
@@ -26,6 +27,7 @@ def Machine.libm(fn: U32, xh: U32, xl: U32, yh: U32, yl: U32) -> IO(Machine.W):
 type Fn is Data:
   FExp{}
   FLog{}
+  FPow{}
   FNone{}
 
 # ---- a xorshift generator ----
@@ -100,21 +102,95 @@ def gen.log.at(+kind: U32, +r1: U32, +r2: U32) -> D.F64:
 def gen.log(+r0: U32, +r1: U32, +r2: U32) -> D.F64:
   gen.log.at(U32.mod(r0, 10), r1, r2)
 
-def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32) -> D.F64:
+# pow: (x, y) pairs. Kinds: typical (x in [0, 4), y in [-10, 10)); y a small
+# integer, x of either sign; x near 1 and |y| large; y = 2 and y = 1/2 with
+# x any positive number; results near overflow and underflow; subnormal x;
+# raw bits; |y| near 2^-65 and 2^63 (the y-extreme branch); special
+# numbers (0, -0, inf, -inf, NaN, 1, -1, 2, 1/2, -2) on either side;
+# negative x with y an integer up to 2^60 (checkint's bits)
+type Arg is Data:
+  Arg{x: D.F64, y: D.F64}
+
+def special(+i: U32) -> D.F64:
+  +xs : List<&2, D.F64> = [D.zero(False{}), D.zero(True{}), D.inf(False{}), D.inf(True{}), D.nan(), D.one(), D.neg(D.one()), num(2), frac(1, 2), D.neg(num(2))]
+  Maybe.default(&2, D.F64, List.get(&2, D.F64, xs, U32.to_nat(U32.mod(i, 10))), D.zero(False{}))
+
+# a signed integer in [-n, n]
+def integer(+r: U32, +n: U32) -> D.F64:
+  +m = U32.mod(r, (2 * n + 1 : U32))
+  Bool.pick(D.F64, U32.is_lt(m, n), D.neg(num((n - m : U32))), num((m - n : U32)))
+
+def sign(+r: U32, +x: D.F64) -> D.F64:
+  Bool.pick(D.F64, U32.is_zero(U32.and(r, 1)), x, D.neg(x))
+
+# the kind-th sort of pair, k in [0, 16)
+def gen.pow.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32, +u: D.F64, +v: D.F64, +x4: D.F64, +y20: D.F64, +anyx: D.F64) -> Arg:
+  match k:
+    case 0:
+      Arg{x4, y20}
+    case 1:
+      Arg{x4, y20}
+    case 2:
+      Arg{x4, y20}
+    case 3:
+      Arg{x4, y20}
+    case 4:
+      Arg{sign(r3, x4), integer(r4, 10)}
+    case 5:
+      Arg{D.add(D.one(), D.div(D.sub(u, frac(1, 2)), num(64))), sign(r3, D.mul(v, num(100000)))}
+    case 6:
+      Arg{anyx, num(2)}
+    case 7:
+      Arg{anyx, frac(1, 2)}
+    case 8:
+      Arg{D.add(num(2), u), sign(r3, D.add(num(1000), D.mul(v, num(100))))}
+    case 9:
+      Arg{D.add(num(2), u), sign(r3, D.add(num(1000), D.mul(v, num(100))))}
+    case 10:
+      Arg{D.of_bits(U32.and(r1, 1048575), r3), D.sub(D.mul(v, num(4)), num(2))}
+    case 11:
+      Arg{D.of_bits(r1, r3), D.of_bits(r2, r4)}
+    case 12:
+      +e = (U32.mod(r3, 2) * 128 + 955 + U32.mod(r4, 7) : U32)
+      Arg{x4, D.of_bits(U32.xor(U32.shln(e, 20n), U32.and(r2, 2148532223)), r4)}
+    case 13:
+      Arg{special(r3), Bool.pick(D.F64, U32.is_zero(U32.and(r4, 1)), special(r4), y20)}
+    case 14:
+      Arg{sign(r4, x4), special(r3)}
+    case _:
+      +e = (1023 + U32.mod(r3, 61) : U32)
+      Arg{D.neg(x4), D.of_bits(U32.or(U32.shln(e, 20n), U32.and(r2, 1048575)), U32.and(r4, 4294967168))}
+
+def gen.pow.kind(+k: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
+  +u = unit(r1)
+  +v = unit(r2)
+  +x4 = D.mul(u, num(4))
+  +y20 = D.sub(D.mul(v, num(20)), num(10))
+  +anyx = D.of_bits(U32.and(r3, 2147483647), r4)
+  gen.pow.k(k, r1, r2, r3, r4, u, v, x4, y20, anyx)
+
+def gen.pow(+r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
+  gen.pow.kind(U32.mod(r0, 16), r1, r2, r3, r4)
+
+def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
   match f:
     case FExp{}:
-      gen.exp(r0, r1, r2)
+      Arg{gen.exp(r0, r1, r2), D.zero(False{})}
     case FLog{}:
-      gen.log(r0, r1, r2)
+      Arg{gen.log(r0, r1, r2), D.zero(False{})}
+    case FPow{}:
+      gen.pow(r0, r1, r2, r3, r4)
     case FNone{}:
-      D.zero(False{})
+      Arg{D.zero(False{}), D.zero(False{})}
 
-def mine(f: Fn, +x: D.F64) -> D.F64:
+def mine(f: Fn, +x: D.F64, +y: D.F64) -> D.F64:
   match f:
     case FExp{}:
       E.exp(x)
     case FLog{}:
       L.log(x)
+    case FPow{}:
+      P.pow(x, y)
     case FNone{}:
       x
 
@@ -124,6 +200,8 @@ def machine(f: Fn) -> U32:
       0
     case FLog{}:
       1
+    case FPow{}:
+      2
     case FNone{}:
       99
 
@@ -133,13 +211,13 @@ def same(+a: D.F64, +b: D.F64) -> Bool:
   +bits = Bool.and(U32.is_eq(D.word_hi(a), D.word_hi(b)), U32.is_eq(D.word_lo(a), D.word_lo(b)))
   Bool.or(bits, Bool.and(D.is_nan(a), D.is_nan(b)))
 
-def report(+x: D.F64, +mine: D.F64, +theirs: D.F64, +fails: Nat, ok: Bool) -> IO(Nat):
+def report(+x: D.F64, +y: D.F64, +mine: D.F64, +theirs: D.F64, +fails: Nat, ok: Bool) -> IO(Nat):
   match ok:
     case True{}:
       IO.pure(Nat, fails)
     case False{}:
       do IO<Nat>:
-        Bool.pick(IO(Unit), Nat.is_lt(fails, 20n), IO.print("MISMATCH x=" ++ H.bits(x) ++ " bend=" ++ H.bits(mine) ++ " glibc=" ++ H.bits(theirs)), IO.pure(Unit, Unit{}))
+        Bool.pick(IO(Unit), Nat.is_lt(fails, 20n), IO.print("MISMATCH x=" ++ H.bits(x) ++ " y=" ++ H.bits(y) ++ " bend=" ++ H.bits(mine) ++ " glibc=" ++ H.bits(theirs)), IO.pure(Unit, Unit{}))
         return Nat.add(fails, 1n)
 
 def one.bits(m: Machine.W) -> D.F64:
@@ -147,11 +225,16 @@ def one.bits(m: Machine.W) -> D.F64:
     case Machine.W{h, l}:
       D.of_bits(h, l)
 
-def one(+fn: U32, +x: D.F64, +mine: D.F64, +fails: Nat) -> IO(Nat):
+def one(+fn: U32, a: Arg, +mine: D.F64, +fails: Nat) -> IO(Nat):
+  Arg{+x, +y} = a
   do IO<Nat>:
-    m : Machine.W <- Machine.libm(fn, D.word_hi(x), D.word_lo(x), 0, 0)
+    m : Machine.W <- Machine.libm(fn, D.word_hi(x), D.word_lo(x), D.word_hi(y), D.word_lo(y))
     +theirs : D.F64 = one.bits(m)
-    report(x, mine, theirs, fails, same(mine, theirs))
+    report(x, y, mine, theirs, fails, same(mine, theirs))
+
+def apply(+f: Fn, a: Arg) -> D.F64:
+  Arg{+x, +y} = a
+  mine(f, x, y)
 
 def run(+f: Fn, n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
   match n:
@@ -161,10 +244,12 @@ def run(+f: Fn, n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
       +s1 = next(s)
       +s2 = next(s1)
       +s3 = next(s2)
-      +x = gen(f, s1, s2, s3)
+      +s4 = next(s3)
+      +s5 = next(s4)
+      +a = gen(f, s1, s2, s3, s4, s5)
       do IO<Nat>:
-        r : Nat <- one(machine(f), x, mine(f, x), fails)
-        run(f, p, s3, r)
+        r : Nat <- one(machine(f), a, apply(f, a), fails)
+        run(f, p, s5, r)
 
 def codes.eq(a: List<&2, U32>, b: List<&2, U32>) -> Bool:
   match a:
@@ -181,23 +266,12 @@ def codes.eq(a: List<&2, U32>, b: List<&2, U32>) -> Bool:
         case Con{+y, bt}:
           Bool.and(U32.is_eq(x, y), codes.eq(at, bt))
 
-def fn.log(+cs: List<&2, U32>, is_log: Bool) -> Fn:
-  match is_log:
-    case True{}:
-      FLog{}
-    case False{}:
-      FNone{}
-
-def fn.exp(+cs: List<&2, U32>, is_exp: Bool) -> Fn:
-  match is_exp:
-    case True{}:
-      FExp{}
-    case False{}:
-      fn.log(cs, codes.eq(cs, H.codes("log")))
+def fn.pick(+cs: List<&2, U32>, +name: String, +f: Fn, +other: Fn) -> Fn:
+  Bool.pick(Fn, codes.eq(cs, H.codes(name)), f, other)
 
 def fn(s: String) -> Fn:
   +cs = H.codes(s)
-  fn.exp(cs, codes.eq(cs, H.codes("exp")))
+  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, FNone{})))
 
 def nat(s: String) -> Nat:
   U32.to_nat(Maybe.default(&2, U32, U32.read(s), 0))

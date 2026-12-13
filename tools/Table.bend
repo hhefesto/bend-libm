@@ -10,12 +10,16 @@ import ./Io.bend as Io
 # <file> holds the table's initializer (as `sed -n` cuts it from a data file
 # of glibc's): every word that starts with 0x or -0x is a number, a
 # hexadecimal float (0x1.62e42fefa0000p-8) or a 64-bit integer
-# (0x3ff0000000000000); everything else (commas, braces, comments) is
-# skipped. <fields> numbers make a row, and there must be 2^<bits> rows.
-# The def picks row k by the <bits> bits of k in one match.
+# (0x3ff0000000000000); everything else (commas, braces, parentheses, the
+# A of A(a,b,c)) is skipped. <fields> numbers make a row, and there must be
+# 2^<bits> rows. The def picks row k by the <bits> bits of k in one match.
+# <fields> 0: each number a constant def NAME<i>() -> D.F64 instead.
+# Comments must be cut out first (their words may look like numbers).
 
 def is_sep(+c: U32) -> Bool:
-  Bool.or(Bool.or(U32.is_eq(c, 32), U32.is_eq(c, 10)), Bool.or(Bool.or(U32.is_eq(c, 44), U32.is_eq(c, 9)), Bool.or(Bool.or(U32.is_eq(c, 123), U32.is_eq(c, 125)), U32.is_eq(c, 13))))
+  +space = Bool.or(Bool.or(U32.is_eq(c, 32), U32.is_eq(c, 10)), Bool.or(U32.is_eq(c, 9), U32.is_eq(c, 13)))
+  +brackets = Bool.or(Bool.or(U32.is_eq(c, 123), U32.is_eq(c, 125)), Bool.or(U32.is_eq(c, 40), U32.is_eq(c, 41)))
+  Bool.or(Bool.or(space, brackets), U32.is_eq(c, 44))
 
 def next_cur(sep: Bool, +c: U32, cur: List<&2, U32>) -> List<&2, U32>:
   match sep:

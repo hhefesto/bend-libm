@@ -11,6 +11,9 @@ type R1 is Data:
 type R2 is Data:
   R2{ah: U32, al: U32, bh: U32, bl: U32}
 
+type R3 is Data:
+  R3{ah: U32, al: U32, bh: U32, bl: U32, ch: U32, cl: U32}
+
 type R4 is Data:
   R4{ah: U32, al: U32, bh: U32, bl: U32, ch: U32, cl: U32, dh: U32, dl: U32}
 

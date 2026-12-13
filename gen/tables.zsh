@@ -1,5 +1,5 @@
 #!/usr/bin/env zsh
-# Write ExpTab.bend and LogTab.bend from gen/*.txt (gen/extract.zsh's cut of
+# Write ExpTab.bend, LogTab.bend and PowTab.bend from gen/*.txt (gen/extract.zsh's cut of
 # glibc's data files) with tools/Table.bend:
 #
 #   zsh gen/tables.zsh [OUT_DIR]       (OUT_DIR: the repository by default)
@@ -32,3 +32,14 @@ cd $root
   print
   $tmp/table gen/log_consts.txt log_c 0 0
 } > $out/LogTab.bend
+
+{
+  print -l 'import Base' 'import ./Tab.bend as T' 'import ../bend-collections/src/math/f64.bend as D' '' \
+    '# glibc 2.42 sysdeps/ieee754/dbl-64/e_pow_log_data.c (POW_LOG_TABLE_BITS 7,' \
+    '# POW_LOG_POLY_ORDER 8): pow_tab row i = (invc, logc, logctail) (the 0 pad' \
+    '# dropped); pow_c0 ln2hi, pow_c1 ln2lo, pow_c2..pow_c8 poly A[0..6] (scaled' \
+    '# as the initializer writes them).' ''
+  $tmp/table gen/pow_tab.txt pow_tab 3 7
+  print
+  $tmp/table gen/pow_consts.txt pow_c 0 0
+} > $out/PowTab.bend
