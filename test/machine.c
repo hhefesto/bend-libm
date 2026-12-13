@@ -30,6 +30,12 @@ Term machine_libm_run(Env e, Term* f, IoWork* w) {
     case 7: r = erf(x); break;
     case 8: r = hypot(x, y); break;
     case 9: r = atan2(x, y); break;
+    case 10: r = erfc(x); break;
+    case 11: r = floor(x); break;
+    case 12: r = ceil(x); break;
+    case 13: r = trunc(x); break;
+    case 14: r = fmod(x, y); break;
+    case 15: r = sqrt(x); break;
     default: r = NAN; break;
   }
   double rr = r;

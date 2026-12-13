@@ -7,12 +7,15 @@ import ../Pow.bend as P
 import ../Sin.bend as S
 import ../Log10.bend as L10
 import ../Atan.bend as A
+import ../Erf.bend as ER
+import ../Hypot.bend as HY
 
 # bend-libm against the machine's libm, in one process:
 #
 #   bend test/Test.bend -o t && GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA ./t <fn> <count> <seed>
 #
-# <fn> is exp, log, pow, sin, cos, log10 or atan. Draws <count> arguments for <fn> (a pseudo-random mix:
+# <fn> is exp, log, pow, sin, cos, log10, atan, erf, erfc or hypot (or
+# floor, ceil, trunc, fmod, sqrt: bend-collections' F64's own). Draws <count> arguments for <fn> (a pseudo-random mix:
 # the useful range, tiny arguments, the edges of glibc's branches, and raw
 # bit patterns, so subnormals, infinities and NaN come too), and compares
 # bend-libm's answer with glibc's bit for bit (any NaN equals any NaN: the
@@ -35,6 +38,14 @@ type Fn is Data:
   FCos{}
   FLog10{}
   FAtan{}
+  FErf{}
+  FErfc{}
+  FHypot{}
+  FFloor{}
+  FCeil{}
+  FTrunc{}
+  FFmod{}
+  FSqrt{}
   FNone{}
 
 # ---- a xorshift generator ----
@@ -277,6 +288,192 @@ def gen.atan.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +half: D.F64) -> D.F64:
 def gen.atan(+r0: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
   gen.atan.k(U32.mod(r0, 13), r1, r2, r3, D.sub(unit(r1), frac(1, 2)))
 
+# the high words of erf's and erfc's branch bounds: 0x00800000, 0x3c700000,
+# 0x3e300000, 0x3fd00000, 0x3feb0000, 0x3ff40000, 0x4006DB6D (0x4006DB6E
+# is one up), 0x40180000, 0x403c0000, 0x7ff00000
+def erf.bound(i: U32) -> U32:
+  match i:
+    case 0:
+      8388608
+    case 1:
+      1013972992
+    case 2:
+      1043333120
+    case 3:
+      1070596096
+    case 4:
+      1072365568
+    case 5:
+      1072955392
+    case 6:
+      1074191213
+    case 7:
+      1075314688
+    case 8:
+      1077673984
+    case _:
+      2146435072
+
+# a binary64 of biased exponent e, fraction's top word f, low word lo
+def expo(+e: U32, +f: U32, +lo: U32) -> D.F64:
+  D.of_bits(U32.or(U32.shln(e, 20n), U32.and(f, 1048575)), lo)
+
+# erf and erfc: tiny and subnormal, about each bound (two high words
+# either side), each branch's range, 2^-33 to 2^17, raw bits, specials
+def gen.erf.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +u: D.F64, +half: D.F64) -> D.F64:
+  match k:
+    case 0:
+      sign(r3, D.of_bits(U32.and(r1, 16777215), r2))
+    case 1:
+      D.mul(half, pow2neg((26 + U32.mod(r2, 36) : U32)))
+    case 2:
+      sign(r3, D.of_bits((erf.bound(U32.mod(U32.div(r3, 2), 10)) - 2 + U32.mod(r1, 5) : U32), r2))
+    case 3:
+      sign(r3, D.of_bits((erf.bound(U32.mod(U32.div(r3, 2), 10)) - 2 + U32.mod(r1, 5) : U32), r2))
+    case 4:
+      D.mul(half, num(2))
+    case 5:
+      sign(r3, D.add(D.one(), D.mul(half, frac(1, 2))))
+    case 6:
+      sign(r3, D.add(num(1), D.mul(u, num(2))))
+    case 7:
+      sign(r3, D.add(num(2), D.mul(u, num(5))))
+    case 8:
+      sign(r3, D.mul(u, num(30)))
+    case 9:
+      sign(r3, expo((990 + U32.mod(r1, 51) : U32), r3, r2))
+    case 10:
+      D.of_bits(r1, r2)
+    case 11:
+      special(r1)
+    case _:
+      D.mul(half, num(32))
+
+def gen.erf(+r0: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
+  gen.erf.k(U32.mod(r0, 13), r1, r2, r3, unit(r1), D.sub(unit(r1), frac(1, 2)))
+
+# a NaN, quiet or signaling, either sign
+def nanish(+r1: U32, +r2: U32) -> D.F64:
+  D.of_bits(U32.or(2146435072, U32.and(r1, 2148532223)), U32.or(r2, 1))
+
+def swap(+r: U32, +a: D.F64, +b: D.F64) -> Arg:
+  Bool.pick(Arg, U32.is_zero(U32.and(r, 2)), Arg{a, b}, Arg{b, a})
+
+# hypot: magnitudes 2^-23 to 2^24, near equal, one 2^-40 to 2^-70 of the
+# other, above 2^511 and below 2^-459 (and about those bounds), about
+# ay = ax 2^-54, raw bits, specials, NaNs (signaling too) with infinities,
+# subnormals, integers
+def gen.hypot.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
+  match k:
+    case 0:
+      Arg{sign(r3, expo((1000 + U32.mod(r1, 48) : U32), r2, r4)), sign(r4, expo((1000 + U32.mod(r2, 48) : U32), r3, r1))}
+    case 1:
+      swap(r4, sign(r3, expo(1023, r1, r2)), expo((1023 - U32.mod(r3, 3) : U32), r2, r4))
+    case 2:
+      +e = (200 + U32.mod(r4, 1600) : U32)
+      swap(r4, expo(e, r1, r2), sign(r3, expo((e - 40 - U32.mod(r3, 30) : U32), r2, r1)))
+    case 3:
+      +e = (1534 + U32.mod(r1, 512) : U32)
+      swap(r4, expo(e, r2, r3), sign(r3, expo((e - U32.mod(r3, 70) : U32), r4, r1)))
+    case 4:
+      +e = U32.mod(r1, 600)
+      swap(r4, expo(e, r2, r3), sign(r3, expo((e + U32.mod(r3, 70) : U32), r4, r1)))
+    case 5:
+      Arg{D.of_bits(r1, r2), D.of_bits(r3, r4)}
+    case 6:
+      swap(r4, special(r1), Bool.pick(D.F64, U32.is_zero(U32.and(r4, 4)), special(r2), D.of_bits(r3, r2)))
+    case 7:
+      swap(r4, nanish(r1, r2), Bool.pick(D.F64, U32.is_zero(U32.and(r4, 4)), special(r3), nanish(r3, r4)))
+    case 8:
+      Arg{D.of_bits(U32.and(r1, 2148532223), r2), D.of_bits(U32.and(r3, 2148532223), r4)}
+    case 9:
+      Arg{integer(r1, 1000), integer(r2, 1000)}
+    case 10:
+      swap(r4, D.of_bits((1608515582 + U32.mod(r1, 5) : U32), r2), sign(r3, expo((1534 - U32.mod(r3, 70) : U32), r4, r1)))
+    case 11:
+      swap(r4, D.of_bits((591396862 + U32.mod(r1, 5) : U32), r2), sign(r3, expo((564 + U32.mod(r3, 70) : U32), r4, r1)))
+    case _:
+      +x = expo((100 + U32.mod(r1, 1800) : U32), r2, r4)
+      swap(r4, x, D.of_bits((D.word_hi(x) - 56623105 + U32.mod(r3, 3) : U32), U32.xor(D.word_lo(x), U32.and(r3, 12))))
+
+def gen.hypot(+r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
+  gen.hypot.k(U32.mod(r0, 13), r1, r2, r3, r4)
+
+# floor, ceil, trunc (bend-collections' F64, exact as any libm's): integers
+# and halves, with fractions, exponents about 2^52, small, subnormal, raw,
+# specials
+def gen.round.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +half: D.F64) -> D.F64:
+  match k:
+    case 0:
+      integer(r1, 1000)
+    case 1:
+      D.add(integer(r2, 100000), frac(1, 2))
+    case 2:
+      D.add(integer(r2, 1000), half)
+    case 3:
+      sign(r3, expo((1000 + U32.mod(r1, 85) : U32), r3, r2))
+    case 4:
+      D.mul(half, pow2neg(U32.mod(r2, 1000)))
+    case 5:
+      sign(r3, D.of_bits(U32.and(r1, 1048575), r2))
+    case 6:
+      D.of_bits(r1, r2)
+    case _:
+      special(r1)
+
+def gen.round(+r0: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
+  gen.round.k(U32.mod(r0, 8), r1, r2, r3, D.sub(unit(r1), frac(1, 2)))
+
+# sqrt: positive numbers of any exponent, squares of integers and a bit
+# off, subnormals, raw (negatives too), specials
+def gen.sqrt.k(k: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
+  match k:
+    case 0:
+      expo(U32.mod(r1, 2047), r3, r2)
+    case 1:
+      expo((900 + U32.mod(r1, 250) : U32), r3, r2)
+    case 2:
+      D.mul(num(U32.mod(r1, 100000)), num(U32.mod(r1, 100000)))
+    case 3:
+      D.of_bits(D.word_hi(D.mul(num(U32.mod(r1, 100000)), num(U32.mod(r1, 100000)))), U32.xor(r2, U32.and(r3, 3)))
+    case 4:
+      D.of_bits(U32.and(r1, 1048575), r2)
+    case 5:
+      D.of_bits(r1, r2)
+    case _:
+      special(r1)
+
+def gen.sqrt(+r0: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
+  gen.sqrt.k(U32.mod(r0, 7), r1, r2, r3)
+
+# fmod: exponents up to 60 apart and any apart, x a multiple of y and a bit
+# off, subnormals, raw, specials (zero, infinite, NaN either side)
+def gen.fmod.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
+  match k:
+    case 0:
+      +e = (500 + U32.mod(r1, 1000) : U32)
+      Arg{sign(r3, expo((e + U32.mod(r3, 60) : U32), r2, r4)), sign(r4, expo(e, r4, r1))}
+    case 1:
+      Arg{sign(r3, expo(U32.mod(r1, 2047), r2, r4)), sign(r4, expo(U32.mod(r2, 2047), r3, r1))}
+    case 2:
+      +y = sign(r4, expo((1000 + U32.mod(r1, 40) : U32), r2, U32.and(r3, 4294963200)))
+      Arg{D.mul(y, num(U32.mod(r3, 4096))), y}
+    case 3:
+      +y = expo((1000 + U32.mod(r1, 40) : U32), r2, U32.and(r3, 4294963200))
+      +x = D.mul(y, num(U32.mod(r3, 4096)))
+      Arg{D.of_bits(D.word_hi(x), U32.xor(D.word_lo(x), U32.and(r4, 1))), y}
+    case 4:
+      Arg{D.of_bits(U32.and(r1, 2148532223), r2), D.of_bits(U32.and(r3, 2148532223), r4)}
+    case 5:
+      Arg{D.of_bits(r1, r2), D.of_bits(r3, r4)}
+    case 6:
+      swap(r4, special(r1), D.of_bits(r3, r2))
+    case _:
+      Arg{special(r1), special(r2)}
+
+def gen.fmod(+r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
+  gen.fmod.k(U32.mod(r0, 8), r1, r2, r3, r4)
+
 def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
   match f:
     case FExp{}:
@@ -293,6 +490,22 @@ def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
       Arg{gen.log10(r0, r1, r2), D.zero(False{})}
     case FAtan{}:
       Arg{gen.atan(r0, r1, r2, r3), D.zero(False{})}
+    case FErf{}:
+      Arg{gen.erf(r0, r1, r2, r3), D.zero(False{})}
+    case FErfc{}:
+      Arg{gen.erf(r0, r1, r2, r3), D.zero(False{})}
+    case FHypot{}:
+      gen.hypot(r0, r1, r2, r3, r4)
+    case FFloor{}:
+      Arg{gen.round(r0, r1, r2, r3), D.zero(False{})}
+    case FCeil{}:
+      Arg{gen.round(r0, r1, r2, r3), D.zero(False{})}
+    case FTrunc{}:
+      Arg{gen.round(r0, r1, r2, r3), D.zero(False{})}
+    case FFmod{}:
+      gen.fmod(r0, r1, r2, r3, r4)
+    case FSqrt{}:
+      Arg{gen.sqrt(r0, r1, r2, r3), D.zero(False{})}
     case FNone{}:
       Arg{D.zero(False{}), D.zero(False{})}
 
@@ -312,6 +525,22 @@ def mine(f: Fn, +x: D.F64, +y: D.F64) -> D.F64:
       L10.log10(x)
     case FAtan{}:
       A.atan(x)
+    case FErf{}:
+      ER.erf(x)
+    case FErfc{}:
+      ER.erfc(x)
+    case FHypot{}:
+      HY.hypot(x, y)
+    case FFloor{}:
+      D.floor(x)
+    case FCeil{}:
+      D.ceil(x)
+    case FTrunc{}:
+      D.trunc(x)
+    case FFmod{}:
+      D.fmod(x, y)
+    case FSqrt{}:
+      D.sqrt(x)
     case FNone{}:
       x
 
@@ -331,6 +560,22 @@ def machine(f: Fn) -> U32:
       6
     case FAtan{}:
       5
+    case FErf{}:
+      7
+    case FErfc{}:
+      10
+    case FHypot{}:
+      8
+    case FFloor{}:
+      11
+    case FCeil{}:
+      12
+    case FTrunc{}:
+      13
+    case FFmod{}:
+      14
+    case FSqrt{}:
+      15
     case FNone{}:
       99
 
@@ -400,7 +645,7 @@ def fn.pick(+cs: List<&2, U32>, +name: String, +f: Fn, +other: Fn) -> Fn:
 
 def fn(s: String) -> Fn:
   +cs = H.codes(s)
-  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, fn.pick(cs, "sin", FSin{}, fn.pick(cs, "cos", FCos{}, fn.pick(cs, "log10", FLog10{}, fn.pick(cs, "atan", FAtan{}, FNone{})))))))
+  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, fn.pick(cs, "sin", FSin{}, fn.pick(cs, "cos", FCos{}, fn.pick(cs, "log10", FLog10{}, fn.pick(cs, "atan", FAtan{}, fn.pick(cs, "erf", FErf{}, fn.pick(cs, "erfc", FErfc{}, fn.pick(cs, "hypot", FHypot{}, fn.pick(cs, "floor", FFloor{}, fn.pick(cs, "ceil", FCeil{}, fn.pick(cs, "trunc", FTrunc{}, fn.pick(cs, "fmod", FFmod{}, fn.pick(cs, "sqrt", FSqrt{}, FNone{})))))))))))))))
 
 def nat(s: String) -> Nat:
   U32.to_nat(Maybe.default(&2, U32, U32.read(s), 0))

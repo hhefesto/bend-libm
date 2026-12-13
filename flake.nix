@@ -18,9 +18,9 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "Dec" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Dec" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
-      functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" ];
+      functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
       inSource = name: tools: script:
         pkgs.runCommand "bend-libm-${name}" { nativeBuildInputs = [ bend ] ++ tools; } ''
@@ -64,18 +64,25 @@
           cmp out/SinTab.bend SinTab.bend
           cmp out/Log10Tab.bend Log10Tab.bend
           cmp out/AtanTab.bend AtanTab.bend
+          cmp out/ErfTab.bend ErfTab.bend
         '';
 
         # each function against the machine's glibc (its generic routines:
-        # the tunable turns off the FMA variants), bit for bit
+        # the tunable turns off the FMA variants), bit for bit; every
+        # function and seed a process of its own, side by side
         libm = inSource "libm" [ pkgs.clang ] ''
           [ "${pkgs.glibc.version}" = 2.42 ]
           (cd test && bend Test.bend -o ../t)
           export GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA
+          pids=""
           ${lib.concatMapStrings (f: lib.concatMapStrings (s: ''
-            ./t ${f} 200000 ${s} > r.log || { tail -21 r.log; exit 1; }
-            tail -1 r.log
+            ./t ${f} 200000 ${s} > r-${f}-${s}.log 2>&1 &
+            pids="$pids $!"
           '') seeds) functions}
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          tail -qn1 r-*.log
+          [ $fail = 0 ] || { grep -h MISMATCH r-*.log | head -20; exit 1; }
         '';
 
         # Dec.parse against the machine's strtod, bit for bit: the odd

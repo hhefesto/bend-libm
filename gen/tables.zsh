@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
-# Write ExpTab.bend, LogTab.bend, PowTab.bend, SinTab.bend, Log10Tab.bend
-# and AtanTab.bend from gen/*.txt (gen/extract.zsh's cut of glibc's data
-# files) with tools/Table.bend:
+# Write ExpTab.bend, LogTab.bend, PowTab.bend, SinTab.bend, Log10Tab.bend,
+# AtanTab.bend and ErfTab.bend from gen/*.txt (gen/extract.zsh's cut of
+# glibc's data files) with tools/Table.bend:
 #
 #   zsh gen/tables.zsh [OUT_DIR]       (OUT_DIR: the repository by default)
 #
@@ -81,3 +81,15 @@ cd $root
   print
   $tmp/table gen/atan_consts.txt atan_c 0 0
 } > $out/AtanTab.bend
+
+{
+  print -l 'import Base' 'import ../bend-collections/src/math/f64.bend as D' '' \
+    '# glibc 2.42 sysdeps/ieee754/dbl-64/s_erf.c: erf_c0 tiny, erf_c1 half, erf_c2 one,' \
+    '# erf_c3 two, erf_c4 erx, erf_c5 efx; erf_ppI pp[I], erf_qqI qq[I], and so on' \
+    '# for pa, qa, ra, sa, rb, sb.' ''
+  $tmp/table gen/erf_consts.txt erf_c 0 0
+  for a in pp qq pa qa ra sa rb sb; do
+    print
+    $tmp/table gen/erf_$a.txt erf_$a 0 0
+  done
+} > $out/ErfTab.bend

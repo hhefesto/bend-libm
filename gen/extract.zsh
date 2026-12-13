@@ -120,3 +120,14 @@ sed -n 's/^static const double [a-z0-9_]* = \([0-9.e+-]*\);.*/\1/p' $d/e_log10.c
   repeat 53 print 0.0
 } > $out/toverp.txt
 (( $(wc -l < $out/toverp.txt) == 128 )) || { print -u2 "extract: toverp changed"; exit 1 }
+
+# s_erf.c's constants as the compiler reads them (decimal; each comment
+# gives the bits): tiny, half, one, two, erx, efx, then one file for each
+# array (pp, qq, pa, qa, ra, sa, rb, sb; qq[0], qa[0], sa[0], sb[0] are 0.0)
+sed -n 's/^  *\(tiny\|half\|one\|two\|erx\|efx\) = \([0-9.e+-]*\),.*/\2/p' $d/s_erf.c > $out/erf_consts.txt
+(( $(wc -l < $out/erf_consts.txt) == 6 )) || { print -u2 "extract: s_erf.c's constants changed"; exit 1 }
+for a n in pp 5 qq 6 pa 7 qa 7 ra 8 sa 9 rb 7 sb 8; do
+  sed -n "/^  *$a\[\] = {/,/}/p" $d/s_erf.c | sed 's|/\*.*\*/||' |
+    grep -o -- '-\?[0-9][0-9.]*e[+-][0-9]*\|-\?[0-9][0-9]*\.[0-9]*' > $out/erf_$a.txt
+  (( $(wc -l < $out/erf_$a.txt) == n )) || { print -u2 "extract: s_erf.c's $a changed"; exit 1 }
+done

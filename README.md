@@ -21,8 +21,14 @@ Linux), where a last bit off in `exp` moves a fit.
 | `Sin.sin`, `Sin.cos` | `s_sin.c`, `sincostab.c`, `usncs.h`, `branred.c`, `branred.h` (IBM's Accurate Mathematical Library) | 600,000 arguments each, 0 differences (3.2 million each by hand) |
 | `Log10.log10` | `e_log10.c` (Sun's fdlibm), on `Log.log` | 600,000 arguments, 0 differences (3.2 million by hand) |
 | `Atan.atan` | `s_atan.c`, `atnat.h`, `uatan.tbl` (IBM's Accurate Mathematical Library) | 600,000 arguments, 0 differences (3.2 million by hand) |
+| `Erf.erf`, `Erf.erfc` | `s_erf.c` (Sun's fdlibm), on `Exp.exp` | 600,000 arguments each, 0 differences (3.2 million each by hand) |
+| `Hypot.hypot` | `e_hypot.c` (Borges' corrected square root; x86-64 has no FMA build of it) | 600,000 pairs, 0 differences (3.2 million by hand) |
 
-More come as the Spectra port needs them (`erf`, `erfc`, `hypot`).
+The exact ones, `sqrt` (correctly rounded), `floor`, `ceil`, `trunc`,
+`fmod` and `fabs`, need no port: bend-collections' F64 has them, and the
+same test holds them to glibc's bits too (600,000 arguments or pairs each
+in `nix flake check`, 3.2 million each by hand, 0 differences). With them
+this covers every libm call of Spectra's engine.
 
 **Which calls.** A C compiler answers some calls itself: GCC folds a call
 whose arguments are all constants (`sqrt(log(2.0))`) with MPFR, correctly
@@ -45,7 +51,7 @@ program whose bits it must match runs with
 so its glibc picks the generic build too, on any x86-64.
 
 The tables (`ExpTab.bend`, `LogTab.bend`, `PowTab.bend`, `SinTab.bend`,
-`Log10Tab.bend`, `AtanTab.bend`) are glibc's: `gen/extract.zsh`
+`Log10Tab.bend`, `AtanTab.bend`, `ErfTab.bend`) are glibc's: `gen/extract.zsh`
 cuts their numbers out of glibc's source into `gen/*.txt`, and
 `gen/tables.zsh` writes them as Bend with `tools/Table.bend` (each table a
 match on the index's bits; `Hex.bend` reads C's hexadecimal floats
