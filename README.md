@@ -162,8 +162,36 @@ interval index in O(log n); share the result of fit across parallel queries.
 The `spline` check exercises a clamped cubic on an irregular grid, a
 natural arch, extrapolation and rejected inputs; it is not an error bound.
 
+## Complex 3×3 matrices
+
+`Complex3.M` has three rows of three `Fft.Z` values. These are binary64,
+not F32. This fixed-size specialization follows Eigen's complex algorithms:
+
+* `Eigen3.eigen(a)` returns `Some{Basis{values, vectors}}`, with unit
+  eigenvectors in **columns**, sorted along with their eigenvalues by
+  nondecreasing magnitude. Over the complex numbers the equation is
+  `A V = V diag(values)`. `Schur3` first reduces to Hessenberg form and
+  chases the bulge with shifted QR (90 iterations maximum). Repeated
+  eigenvalues do not guarantee independent eigenvectors.
+* `QR3.solve(a,b)` factors `A P = Q R` by column-pivoted Householder QR
+  and returns `Some{x}`. Rank deficiency gives a basic least-squares
+  solution, **not** a minimum-norm solution. Reflectors and the backsolve
+  are ordered; independent systems can be solved in parallel.
+* Intended for ordinary-scale inputs. Nonfinite inputs, overflowing
+  squared matrix norm, nonconvergence or nonfinite results give `None`.
+  There is no balancing or general scaling guarantee. Rescale extreme
+  data and check residuals for ill-conditioned systems.
+* The `eigen` check tests residuals, ordering, rank loss and rejection,
+  plus structural transpose/permutation laws. It does not prove an
+  error bound. This check needs no Eigen headers or external solver.
+
 ## License
 
+The four modules `Complex3`, `Schur3`, `Eigen3`, `QR3` use the
+[Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/) as indicated
+in each file (Eigen's Householder, Jacobi, HessenbergDecomposition,
+ComplexSchur, ComplexEigenSolver and ColPivHouseholderQR). The remaining
+library code is
 LGPL-2.1-or-later (`LICENSE`), as the glibc code it is a translation of
 (`e_exp.c` and `e_log.c` are Copyright (C) 2018-2025 Free Software
 Foundation, Inc., and came to glibc from Arm's optimized-routines).
