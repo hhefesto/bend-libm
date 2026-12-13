@@ -1,6 +1,7 @@
 import Base
 import ../../bend-collections/src/math/f64.bend as D
 import ../Hex.bend as H
+import ../Dec.bend as Dec
 import ./Io.bend as Io
 
 # Writes a constant table of glibc's as a Bend def (see Tab.bend).
@@ -10,8 +11,11 @@ import ./Io.bend as Io
 # <file> holds the table's initializer (as `sed -n` cuts it from a data file
 # of glibc's): every word that starts with 0x or -0x is a number, a
 # hexadecimal float (0x1.62e42fefa0000p-8) or a 64-bit integer
-# (0x3ff0000000000000); everything else (commas, braces, parentheses, the
-# A of A(a,b,c)) is skipped. <fields> numbers make a row, and there must be
+# (0x3ff0000000000000), and so is every word that starts with a digit or a
+# point (after a sign, maybe), a decimal number read as strtod reads it
+# (Dec.bend: -1.66666666666664880952546298448555E-01, 10680707.0);
+# everything else (commas, braces, parentheses, the A of A(a,b,c)) is
+# skipped. <fields> numbers make a row, and there must be
 # 2^<bits> rows. The def picks row k by the <bits> bits of k in one match.
 # <fields> 0: each number a constant def NAME<i>() -> D.F64 instead.
 # Comments must be cut out first (their words may look like numbers).
@@ -54,8 +58,29 @@ def string(cs: List<&2, U32>) -> String:
     case Con{c, t}:
       SCon{Char.from_u32(c), string(t)}
 
-def is_number(+w: List<&2, U32>) -> Bool:
+def is_hex(+w: List<&2, U32>) -> Bool:
   Bool.or(H.is_prefix(H.codes("0x"), w), H.is_prefix(H.codes("-0x"), w))
+
+def is_lead(+c: U32) -> Bool:
+  Bool.or(Bool.and(U32.is_le(48, c), U32.is_le(c, 57)), U32.is_eq(c, 46))
+
+def is_decimal.after(w: List<&2, U32>) -> Bool:
+  match w:
+    case Nil{}:
+      False{}
+    case Con{+c, t}:
+      is_lead(c)
+
+# a digit or a point first, after a sign maybe
+def is_decimal(w: List<&2, U32>) -> Bool:
+  match w:
+    case Nil{}:
+      False{}
+    case Con{+c, t}:
+      Bool.or(is_lead(c), Bool.and(Bool.or(U32.is_eq(c, 45), U32.is_eq(c, 43)), is_decimal.after(t)))
+
+def is_number(+w: List<&2, U32>) -> Bool:
+  Bool.or(is_hex(w), is_decimal(w))
 
 # a point or an exponent makes a float
 def is_float(w: List<&2, U32>) -> Bool:
@@ -73,17 +98,19 @@ def of_float(m: Maybe<&2, D.F64>) -> Maybe<&2, H.Words>:
     case None{}:
       None{}
 
-def number(+w: List<&2, U32>, float: Bool) -> Maybe<&2, H.Words>:
-  match float:
-    case True{}:
+def number(+w: List<&2, U32>, hex: Bool, float: Bool) -> Maybe<&2, H.Words>:
+  match hex float:
+    case True{} True{}:
       of_float(H.read(string(w)))
-    case False{}:
+    case True{} False{}:
       H.word(string(w))
+    case False{} _:
+      of_float(Dec.parse(string(w)))
 
 def numbers.at(+w: List<&2, U32>, ok: Bool, rest: List<&2, Maybe<&2, H.Words>>) -> List<&2, Maybe<&2, H.Words>>:
   match ok:
     case True{}:
-      number(w, is_float(w)) <> rest
+      number(w, is_hex(w), is_float(w)) <> rest
     case False{}:
       rest
 

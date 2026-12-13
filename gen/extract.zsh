@@ -54,3 +54,42 @@ sed -n '/^\.tab = {/,/^},/p' $d/e_pow_log_data.c | grep '^A(' > $out/pow_tab.txt
       if [[ -n $star ]]; then scaled $x $f; else print -r -- $x; fi
     done
 } > $out/pow_consts.txt
+
+# sincostab.c: __sincostab, 440 doubles, row i (|x| = i/128, i < 110) =
+# (sn, ssn, cs, ccs), each its big-endian words (hi, lo) joined; 18 rows of
+# 0 pad it to 128 rows
+{
+  sed -n '/^#ifdef BIG_ENDI/,/^#else/p' $d/sincostab.c |
+    grep -o '0x[0-9A-Fa-f]\{8\}, *0x[0-9A-Fa-f]\{8\}' |
+    sed 's/^0x\(........\), *0x\(........\)$/0x\1\2/'
+  repeat 72 print 0x0000000000000000
+} > $out/sin_tab.txt
+(( $(wc -l < $out/sin_tab.txt) == 512 )) || { print -u2 "extract: sincostab.c has not 440 doubles"; exit 1 }
+
+# usncs.h's constants in order (s1..s5, aa, bb, big, hp0, hp1, mp1, mp2,
+# mp3, pp3, pp4, hpinv, toint), then s_sin.c's (sn3, sn5, cs2, cs4, cs6, in
+# decimal) and the literal of do_sin's branch (0.126)
+{
+  sed -n 's/^static const double [a-z0-9]* = \(-\{0,1\}0x[0-9A-Fa-f.]*p-\{0,1\}[0-9]*\);.*/\1/p' $d/usncs.h
+  sed -n 's/^  \(sn3\|sn5\|cs2\|cs4\|cs6\) = \([-0-9.E]*\)[,;]$/\2/p' $d/s_sin.c
+  grep -q 'if (fabs (x) < 0.126)' $d/s_sin.c && print 0.126
+} > $out/sin_consts.txt
+(( $(wc -l < $out/sin_consts.txt) == 23 )) || { print -u2 "extract: usncs.h, s_sin.c changed"; exit 1 }
+
+# branred.h's constants (big-endian words joined: t576, tm600, tm24, big,
+# big1, hp0, hp1, mp1, mp2), dla.h's CN (split, 2^27 + 1)
+{
+  sed -n '/^#ifdef BIG_ENDI/,/^#else/p' $d/branred.h |
+    grep -o '{{0x[0-9A-Fa-f]\{8\}, *0x[0-9A-Fa-f]\{8\}}}' |
+    sed 's/^{{0x\(........\), *0x\(........\)}}$/0x\1\2/'
+  sed -n 's/^#define  *CN  *\([0-9.]*\)$/\1/p' $d/dla.h
+} > $out/branred_consts.txt
+(( $(wc -l < $out/branred_consts.txt) == 10 )) || { print -u2 "extract: branred.h, dla.h changed"; exit 1 }
+
+# branred.h: toverp[75], 2/pi in base 2^24 (decimal), padded with 0 to 128
+{
+  sed -n '/^static const double toverp\[75\]/,/};/p' $d/branred.h | tail -n +2 |
+    grep -o '[0-9]*\.0'
+  repeat 53 print 0.0
+} > $out/toverp.txt
+(( $(wc -l < $out/toverp.txt) == 128 )) || { print -u2 "extract: toverp changed"; exit 1 }

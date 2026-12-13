@@ -18,9 +18,10 @@ Linux), where a last bit off in `exp` moves a fit.
 | `Exp.exp` | `e_exp.c`, `e_exp_data.c` (Szabolcs Nagy, from Arm's optimized-routines) | 600,000 arguments, 0 differences |
 | `Log.log` | `e_log.c`, `e_log_data.c` (the same) | 600,000 arguments, 0 differences (2.6 million by hand) |
 | `Pow.pow` | `e_pow.c`, `e_pow_log_data.c`, `e_exp_data.c` (the same) | 600,000 pairs, 0 differences (2.2 million by hand) |
+| `Sin.sin`, `Sin.cos` | `s_sin.c`, `sincostab.c`, `usncs.h`, `branred.c`, `branred.h` (IBM's Accurate Mathematical Library) | 600,000 arguments each, 0 differences (3.2 million each by hand) |
 
-More come as the Spectra port needs them (`sin`, `cos`, `atan`, `log10`,
-`erf`, `hypot`).
+More come as the Spectra port needs them (`atan`, `log10`, `erf`,
+`hypot`).
 
 **Which calls.** A C compiler answers some calls itself: GCC folds a call
 whose arguments are all constants (`sqrt(log(2.0))`) with MPFR, correctly
@@ -42,11 +43,11 @@ match runs with
 
 so its glibc picks the generic build too, on any x86-64.
 
-The tables (`ExpTab.bend`, `LogTab.bend`, `PowTab.bend`) are glibc's: `gen/extract.zsh`
+The tables (`ExpTab.bend`, `LogTab.bend`, `PowTab.bend`, `SinTab.bend`) are glibc's: `gen/extract.zsh`
 cuts their numbers out of glibc's source into `gen/*.txt`, and
 `gen/tables.zsh` writes them as Bend with `tools/Table.bend` (each table a
 match on the index's bits; `Hex.bend` reads C's hexadecimal floats
-exactly).
+exactly, `Dec.bend` its decimal ones as the compiler rounds them).
 
 **NaN.** The software binary64 makes one quiet NaN (`0x7ff80000...`);
 x86 keeps a NaN argument's payload and makes `0xfff8...` itself. So a NaN

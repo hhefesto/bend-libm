@@ -4,12 +4,13 @@ import ../Hex.bend as H
 import ../Exp.bend as E
 import ../Log.bend as L
 import ../Pow.bend as P
+import ../Sin.bend as S
 
 # bend-libm against the machine's libm, in one process:
 #
 #   bend test/Test.bend -o t && GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA ./t <fn> <count> <seed>
 #
-# <fn> is exp, log or pow. Draws <count> arguments for <fn> (a pseudo-random mix:
+# <fn> is exp, log, pow, sin or cos. Draws <count> arguments for <fn> (a pseudo-random mix:
 # the useful range, tiny arguments, the edges of glibc's branches, and raw
 # bit patterns, so subnormals, infinities and NaN come too), and compares
 # bend-libm's answer with glibc's bit for bit (any NaN equals any NaN: the
@@ -28,6 +29,8 @@ type Fn is Data:
   FExp{}
   FLog{}
   FPow{}
+  FSin{}
+  FCos{}
   FNone{}
 
 # ---- a xorshift generator ----
@@ -172,6 +175,44 @@ def gen.pow.kind(+k: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
 def gen.pow(+r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
   gen.pow.kind(U32.mod(r0, 16), r1, r2, r3, r4)
 
+# sin and cos: (-4, 4) (every branch below 105414350's); tiny numbers
+# about 2^-27 and 2^-26; the high words about 0.126 (do_sin's Taylor
+# branch), 0.855469 and 2.426265; (-1000, 1000); up to 105414350, and about
+# it; any exponent from 2^27 to 2^1023 (__branred); next to n pi/2, n up to
+# 2^26 (a result near 0, the reduction's hard case); raw bits; specials
+def gen.sin.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +u: D.F64, +half: D.F64) -> D.F64:
+  match k:
+    case 0:
+      D.mul(half, num(8))
+    case 1:
+      D.mul(half, pow2neg((20 + U32.mod(r2, 40) : U32)))
+    case 2:
+      sign(r3, D.of_bits((1069555907 + U32.mod(r1, 3) : U32), r2))
+    case 3:
+      sign(r3, D.of_bits((1072390142 + U32.mod(r1, 5) : U32), r2))
+    case 4:
+      sign(r3, D.of_bits((1073965307 + U32.mod(r1, 5) : U32), r2))
+    case 5:
+      D.mul(half, num(2000))
+    case 6:
+      D.mul(half, num(210828700))
+    case 7:
+      sign(r3, D.of_bits((1100554745 + U32.mod(r1, 5) : U32), r2))
+    case 8:
+      sign(r3, D.of_bits(U32.or(U32.shln((1050 + U32.mod(r1, 997) : U32), 20n), U32.and(r3, 1048575)), r2))
+    case 9:
+      +n = num(U32.mod(r1, 67108864))
+      +y = D.add(D.mul(n, S.hp0()), D.mul(n, S.hp1()))
+      sign(r3, D.of_bits(D.word_hi(y), (D.word_lo(y) + U32.mod(r2, 9) - 4 : U32)))
+    case 10:
+      D.of_bits(r1, r2)
+    case _:
+      special(r1)
+
+def gen.sin(+r0: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
+  +u = unit(r1)
+  gen.sin.k(U32.mod(r0, 12), r1, r2, r3, u, D.sub(u, frac(1, 2)))
+
 def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
   match f:
     case FExp{}:
@@ -180,6 +221,10 @@ def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
       Arg{gen.log(r0, r1, r2), D.zero(False{})}
     case FPow{}:
       gen.pow(r0, r1, r2, r3, r4)
+    case FSin{}:
+      Arg{gen.sin(r0, r1, r2, r3), D.zero(False{})}
+    case FCos{}:
+      Arg{gen.sin(r0, r1, r2, r3), D.zero(False{})}
     case FNone{}:
       Arg{D.zero(False{}), D.zero(False{})}
 
@@ -191,6 +236,10 @@ def mine(f: Fn, +x: D.F64, +y: D.F64) -> D.F64:
       L.log(x)
     case FPow{}:
       P.pow(x, y)
+    case FSin{}:
+      S.sin(x)
+    case FCos{}:
+      S.cos(x)
     case FNone{}:
       x
 
@@ -202,6 +251,10 @@ def machine(f: Fn) -> U32:
       1
     case FPow{}:
       2
+    case FSin{}:
+      3
+    case FCos{}:
+      4
     case FNone{}:
       99
 
@@ -271,7 +324,7 @@ def fn.pick(+cs: List<&2, U32>, +name: String, +f: Fn, +other: Fn) -> Fn:
 
 def fn(s: String) -> Fn:
   +cs = H.codes(s)
-  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, FNone{})))
+  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, fn.pick(cs, "sin", FSin{}, fn.pick(cs, "cos", FCos{}, FNone{})))))
 
 def nat(s: String) -> Nat:
   U32.to_nat(Maybe.default(&2, U32, U32.read(s), 0))

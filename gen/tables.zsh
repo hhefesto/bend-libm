@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
-# Write ExpTab.bend, LogTab.bend and PowTab.bend from gen/*.txt (gen/extract.zsh's cut of
-# glibc's data files) with tools/Table.bend:
+# Write ExpTab.bend, LogTab.bend, PowTab.bend and SinTab.bend from gen/*.txt
+# (gen/extract.zsh's cut of glibc's data files) with tools/Table.bend:
 #
 #   zsh gen/tables.zsh [OUT_DIR]       (OUT_DIR: the repository by default)
 #
@@ -43,3 +43,21 @@ cd $root
   print
   $tmp/table gen/pow_consts.txt pow_c 0 0
 } > $out/PowTab.bend
+
+{
+  print -l 'import Base' 'import ./Tab.bend as T' 'import ../bend-collections/src/math/f64.bend as D' '' \
+    '# glibc 2.42 sysdeps/ieee754/dbl-64: sincostab.c, usncs.h, s_sin.c, branred.h,' \
+    '# dla.h. sin_tab row i = __sincostab (sn, ssn, cs, ccs) at |x| = i/128 (rows' \
+    '# 110 to 127 are 0, never read); sin_c0..sin_c16 usncs.h (s1..s5, aa, bb, big,' \
+    '# hp0, hp1, mp1, mp2, mp3, pp3, pp4, hpinv, toint), sin_c17..sin_c21 s_sin.c' \
+    '# (sn3, sn5, cs2, cs4, cs6), sin_c22 do_sin'"'"'s 0.126; br_c0..br_c9 branred.h' \
+    '# (t576, tm600, tm24, big, big1, hp0, hp1, mp1, mp2) and dla.h'"'"'s CN; toverp row' \
+    '# i = toverp[i] (2/pi in base 2^24; rows 75 to 127 are 0).' ''
+  $tmp/table gen/sin_tab.txt sin_tab 4 7
+  print
+  $tmp/table gen/sin_consts.txt sin_c 0 0
+  print
+  $tmp/table gen/branred_consts.txt br_c 0 0
+  print
+  $tmp/table gen/toverp.txt toverp 1 7
+} > $out/SinTab.bend

@@ -18,9 +18,9 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "Dec" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Dec" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
-      functions = [ "exp" "log" "pow" ];
+      functions = [ "exp" "log" "pow" "sin" "cos" ];
       seeds = [ "12345" "777" "31337" ];
       inSource = name: tools: script:
         pkgs.runCommand "bend-libm-${name}" { nativeBuildInputs = [ bend ] ++ tools; } ''
@@ -61,6 +61,7 @@
           cmp out/ExpTab.bend ExpTab.bend
           cmp out/LogTab.bend LogTab.bend
           cmp out/PowTab.bend PowTab.bend
+          cmp out/SinTab.bend SinTab.bend
         '';
 
         # each function against the machine's glibc (its generic routines:
