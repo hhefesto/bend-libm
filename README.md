@@ -70,10 +70,22 @@ def main() -> U32:
 `Hex.bend` reads and writes binary64 as C's hexadecimal floats
 (`H.read("0x1.8p-3")`, `H.bits(x)` is `0xHHHHHHHH_LLLLLLLL`).
 
+`Dec.bend` reads decimal text as glibc's `strtod` does (and as GCC folds a
+decimal constant): the double nearest the number, ties to even, with
+subnormals, overflow to infinity, signed zeros, `inf`, `infinity` and `nan`
+in any case. `Dec.parse(s)` is `Some(x)` when all of `s` is one number's
+text (`[+-]digits[.digits][(e|E)[+-]digits]`, a digit on either side of
+the point; no spaces, no hexadecimal: strtod takes those too) and `None`
+otherwise; `Dec.read(s)` is the number or NaN, for constants
+(`Dec.read("-1.66666666666664880952546298448555E-01")`). It works the
+number out exactly on big naturals (bend-json's `Double.bend`), so it needs
+[bend-json](https://github.com/hhefesto/bend-json) beside it too, and its
+time grows with the text's length (a 17-digit text is quick; the 770 digits
+of a subnormal's exact value take a few milliseconds).
+
 **Parallelism.** Each function is a scalar function of one number: it has
 no work of its own to split (its steps depend each on the last, as in C).
-A caller runs as many of them at once as it has arguments; on 16 threads a
-tree of 2^20 software binary64 operations takes 9 ms against 56 ms on one.
+A caller runs as many of them at once as it has arguments.
 
 ## Checks
 
@@ -87,14 +99,27 @@ its nixpkgs' glibc (2.42):
   (a C effect, `test/machine.c`, calls it): for each function, 200,000
   arguments from each of three seeds (the useful range, tiny arguments,
   the edges of glibc's branches, subnormals, and raw bit patterns, so
-  infinities and NaN too), every answer compared bit for bit.
+  infinities and NaN too), every answer compared bit for bit;
+- **dec**: `test/DecTest.bend` against the machine's `strtod` (a C effect,
+  `test/strtod.c`): 78 odd texts (signs, zeros, `inf` and `nan`, texts
+  that are no number, the ends of the range, known hard cases), then
+  eight seeds' 4,000 drawn texts each, eight processes side by side:
+  random digits with a point and an exponent anywhere in the range, a few
+  digits at the range's ends, the exact decimals of random doubles
+  (subnormals, the top of the range and past it), of the points halfway
+  between neighbours (ties) and of texts a hair above and below those.
+  Nine mutants of `Dec.bend` (ties away from zero, a lost sticky bit, the
+  subnormal and overflow bounds, too few guard bits, a second point, no
+  digit) are each caught.
 
 By hand:
 
     cd test && bend Test.bend -o t && GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA ./t log 1000000 2024
+    cd test && bend DecTest.bend -o d && ./d 10000 7919
 
-The test runs its arguments one after another: each asks the C library
-through an IO effect, and IO is a sequence. Not proved: checked.
+Each test runs its cases one after another: each asks the C library
+through an IO effect, and IO is a sequence (the dec check runs eight seeds
+as eight processes instead). Not proved: checked.
 
 ## License
 

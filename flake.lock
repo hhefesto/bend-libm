@@ -36,6 +36,23 @@
         "type": "github"
       }
     },
+    "bend-json": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797027532,
+        "narHash": "sha256-i//kvfydNC9c7bvmaTUBr+0JO22opgrafRN2XpRZ+jI=",
+        "owner": "hhefesto",
+        "repo": "bend-json",
+        "rev": "cc4093c715955cc6b52585eba41d257f9414189a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hhefesto",
+        "ref": "cc4093c",
+        "repo": "bend-json",
+        "type": "github"
+      }
+    },
     "bend2": {
       "inputs": {
         "nixpkgs": [
@@ -78,6 +95,7 @@
       "inputs": {
         "bend-collections": "bend-collections",
         "bend-frp": "bend-frp",
+        "bend-json": "bend-json",
         "nixpkgs": [
           "bend-frp",
           "nixpkgs"

@@ -7,6 +7,8 @@
     nixpkgs.follows = "bend-frp/nixpkgs";
     # software binary64 (src/math/f64.bend), put beside this one
     bend-collections = { url = "github:Giulio2002/bend-collections/4a2821d"; flake = false; };
+    # big naturals (Double.bend's db.n), for Dec.bend
+    bend-json = { url = "github:hhefesto/bend-json/cc4093c"; flake = false; };
   };
 
   outputs = inputs@{ self, nixpkgs, bend-frp, ... }:
@@ -15,8 +17,8 @@
       pkgs = nixpkgs.legacyPackages.${system};
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
-      deps = [ "collections" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "tools/Table" ];
+      deps = [ "collections" "json" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "Dec" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" ];
       seeds = [ "12345" "777" "31337" ];
@@ -33,7 +35,7 @@
         '';
     in {
       # the source, to put beside a Bend program as bend-libm/ (with
-      # bend-collections/ beside it)
+      # bend-collections/ beside it, and bend-json/ for Dec.bend)
       packages.${system}.default = pkgs.runCommand "bend-libm" { } ''
         cp -r ${self} $out
         chmod u+w $out
@@ -71,6 +73,22 @@
             ./t ${f} 200000 ${s} > r.log || { tail -21 r.log; exit 1; }
             tail -1 r.log
           '') seeds) functions}
+        '';
+
+        # Dec.parse against the machine's strtod, bit for bit: the odd
+        # texts, then eight seeds' draws side by side
+        dec = inSource "dec" [ pkgs.clang ] ''
+          (cd test && bend DecTest.bend -o ../d)
+          pids=""
+          for s in 1 2 3 4 5 6 7 8; do
+            ./d 4000 $((s * 7919)) > d$s.log 2>&1 &
+            pids="$pids $!"
+          done
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          head -1 d1.log
+          tail -qn1 d*.log
+          [ $fail = 0 ] || { grep -h MISMATCH d*.log | head -20; exit 1; }
         '';
       };
     };
