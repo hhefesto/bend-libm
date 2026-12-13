@@ -24,18 +24,35 @@ Linux), where a last bit off in `exp` moves a fit.
 | `Erf.erf`, `Erf.erfc` | `s_erf.c` (Sun's fdlibm), on `Exp.exp` | 600,000 arguments each, 0 differences (3.2 million each by hand) |
 | `Hypot.hypot` | `e_hypot.c` (Borges' corrected square root; x86-64 has no FMA build of it) | 600,000 pairs, 0 differences (3.2 million by hand) |
 
-The exact ones, `sqrt` (correctly rounded), `floor`, `ceil`, `trunc`,
-`fmod` and `fabs`, need no port: bend-collections' F64 has them, and the
-same test holds them to glibc's bits too (600,000 arguments or pairs each
-in `nix flake check`, 3.2 million each by hand, 0 differences). With them
-this covers every libm call of Spectra's engine.
+For `sqrt`, `floor`, `ceil`, `trunc` and `fmod` the same test compares
+bend-collections' F64 with glibc (600,000 inputs per operation in
+`nix flake check`, 3.2 million each by hand, 0 differences). `fabs` is
+F64.abs, a cleared sign bit; not part of the sweep. These are test results,
+not a proof of agreement on all binary64 values.
 
 **Which calls.** A C compiler answers some calls itself: GCC folds a call
 whose arguments are all constants (`sqrt(log(2.0))`) with MPFR, correctly
 rounded, and `pow(x, -1.0)` to `1.0/x` even at -O0; at -O2 it also makes
 `pow(x, 2.0)` `x*x`. A port calls `Pow.pow` where the compiled program
 calls `pow`, so it must know how that program was compiled (Spectra's
-oracle: GCC 15.3, -O0, `-ffp-contract=off`).
+line-shape test: GCC 15.2, -O0, `-ffp-contract=off`).
+
+## Binary64 transforms
+
+`Fft.bend` adds a pure radix-2 complex transform on top of F64 and Sin,
+not a glibc function. A plan stores a tree of roots per stage. Pass the
+rounded full turn in radians, positive for the positive exponential,
+negative for the negative exponential. `Fft.apply(plan, xs)` returns
+`None` unless length equals 2^depth. Neither direction divides by N.
+`Fft.convolve(forward, backward, xs, ys)` therefore returns N times the
+circular convolution. Bound depth before constructing a plan: the plan
+alone has N−1 complex roots. Even and odd subtransforms, butterflies and
+spectral products fork in halves. The successive roots of a given stage
+are necessarily sequential for this rounding order.
+
+The fft check runs the kernel on the module and executes tests for both
+signs, scalar and wrong lengths, and circular convolution with a delayed
+impulse. That checks examples, not an error bound.
 
 ## Which glibc
 
