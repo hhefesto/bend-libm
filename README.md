@@ -20,9 +20,9 @@ Linux), where a last bit off in `exp` moves a fit.
 | `Pow.pow` | `e_pow.c`, `e_pow_log_data.c`, `e_exp_data.c` (the same) | 600,000 pairs, 0 differences (2.2 million by hand) |
 | `Sin.sin`, `Sin.cos` | `s_sin.c`, `sincostab.c`, `usncs.h`, `branred.c`, `branred.h` (IBM's Accurate Mathematical Library) | 600,000 arguments each, 0 differences (3.2 million each by hand) |
 | `Log10.log10` | `e_log10.c` (Sun's fdlibm), on `Log.log` | 600,000 arguments, 0 differences (3.2 million by hand) |
+| `Atan.atan` | `s_atan.c`, `atnat.h`, `uatan.tbl` (IBM's Accurate Mathematical Library) | 600,000 arguments, 0 differences (3.2 million by hand) |
 
-More come as the Spectra port needs them (`atan`, `erf`, `erfc`,
-`hypot`).
+More come as the Spectra port needs them (`erf`, `erfc`, `hypot`).
 
 **Which calls.** A C compiler answers some calls itself: GCC folds a call
 whose arguments are all constants (`sqrt(log(2.0))`) with MPFR, correctly
@@ -37,15 +37,15 @@ On x86-64 glibc picks one of several builds of each function when a
 program starts (an *ifunc*): the generic one, and ones compiled for FMA
 and AVX2, whose `a*b + c` are fused and so differ in rare last bits
 (`exp` in 210 of 300,000 arguments, `log` in 5, `sin` in 219, `atan2` in
-44). This library is the generic build. A C program whose bits it must
-match runs with
+44; `atan` in 242 of 400,000). This library is the generic build. A C
+program whose bits it must match runs with
 
     GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA
 
 so its glibc picks the generic build too, on any x86-64.
 
 The tables (`ExpTab.bend`, `LogTab.bend`, `PowTab.bend`, `SinTab.bend`,
-`Log10Tab.bend`) are glibc's: `gen/extract.zsh`
+`Log10Tab.bend`, `AtanTab.bend`) are glibc's: `gen/extract.zsh`
 cuts their numbers out of glibc's source into `gen/*.txt`, and
 `gen/tables.zsh` writes them as Bend with `tools/Table.bend` (each table a
 match on the index's bits; `Hex.bend` reads C's hexadecimal floats

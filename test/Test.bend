@@ -6,12 +6,13 @@ import ../Log.bend as L
 import ../Pow.bend as P
 import ../Sin.bend as S
 import ../Log10.bend as L10
+import ../Atan.bend as A
 
 # bend-libm against the machine's libm, in one process:
 #
 #   bend test/Test.bend -o t && GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA ./t <fn> <count> <seed>
 #
-# <fn> is exp, log, pow, sin, cos or log10. Draws <count> arguments for <fn> (a pseudo-random mix:
+# <fn> is exp, log, pow, sin, cos, log10 or atan. Draws <count> arguments for <fn> (a pseudo-random mix:
 # the useful range, tiny arguments, the edges of glibc's branches, and raw
 # bit patterns, so subnormals, infinities and NaN come too), and compares
 # bend-libm's answer with glibc's bit for bit (any NaN equals any NaN: the
@@ -33,6 +34,7 @@ type Fn is Data:
   FSin{}
   FCos{}
   FLog10{}
+  FAtan{}
   FNone{}
 
 # ---- a xorshift generator ----
@@ -239,6 +241,42 @@ def gen.log10.k(k: U32, +r1: U32, +r2: U32) -> D.F64:
 def gen.log10(+r0: U32, +r1: U32, +r2: U32) -> D.F64:
   gen.log10.k(U32.mod(r0, 13), r1, r2)
 
+# atan: |x| in each branch (below 1.29e-8, to 1/16, to 1, to 16, to
+# 5.8e15, beyond) and about each bound (the high words of 1.29e-8, 1/16, 1,
+# 16, 5.8e15); a power of two times [-1/2, 1/2) for any exponent; raw bits;
+# specials
+def gen.atan.k(k: U32, +r1: U32, +r2: U32, +r3: U32, +half: D.F64) -> D.F64:
+  match k:
+    case 0:
+      D.mul(half, pow2neg((26 + U32.mod(r2, 30) : U32)))
+    case 1:
+      sign(r3, D.of_bits((1045149304 + U32.mod(r1, 5) : U32), r2))
+    case 2:
+      D.mul(half, frac(1, 8))
+    case 3:
+      sign(r3, D.of_bits((1068498942 + U32.mod(r1, 5) : U32), r2))
+    case 4:
+      D.mul(half, num(2))
+    case 5:
+      sign(r3, D.of_bits((1072693246 + U32.mod(r1, 5) : U32), r2))
+    case 6:
+      D.mul(half, num(32))
+    case 7:
+      sign(r3, D.of_bits((1076887550 + U32.mod(r1, 5) : U32), r2))
+    case 8:
+      sign(r3, D.of_bits(U32.or(U32.shln((1027 + U32.mod(r1, 25) : U32), 20n), U32.and(r3, 1048575)), r2))
+    case 9:
+      sign(r3, D.of_bits((1127522288 + U32.mod(r1, 5) : U32), r2))
+    case 10:
+      sign(r3, D.of_bits(U32.or(U32.shln(U32.mod(r1, 2047), 20n), U32.and(r3, 1048575)), r2))
+    case 11:
+      D.of_bits(r1, r2)
+    case _:
+      special(r1)
+
+def gen.atan(+r0: U32, +r1: U32, +r2: U32, +r3: U32) -> D.F64:
+  gen.atan.k(U32.mod(r0, 13), r1, r2, r3, D.sub(unit(r1), frac(1, 2)))
+
 def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
   match f:
     case FExp{}:
@@ -253,6 +291,8 @@ def gen(f: Fn, +r0: U32, +r1: U32, +r2: U32, +r3: U32, +r4: U32) -> Arg:
       Arg{gen.sin(r0, r1, r2, r3), D.zero(False{})}
     case FLog10{}:
       Arg{gen.log10(r0, r1, r2), D.zero(False{})}
+    case FAtan{}:
+      Arg{gen.atan(r0, r1, r2, r3), D.zero(False{})}
     case FNone{}:
       Arg{D.zero(False{}), D.zero(False{})}
 
@@ -270,6 +310,8 @@ def mine(f: Fn, +x: D.F64, +y: D.F64) -> D.F64:
       S.cos(x)
     case FLog10{}:
       L10.log10(x)
+    case FAtan{}:
+      A.atan(x)
     case FNone{}:
       x
 
@@ -287,6 +329,8 @@ def machine(f: Fn) -> U32:
       4
     case FLog10{}:
       6
+    case FAtan{}:
+      5
     case FNone{}:
       99
 
@@ -356,7 +400,7 @@ def fn.pick(+cs: List<&2, U32>, +name: String, +f: Fn, +other: Fn) -> Fn:
 
 def fn(s: String) -> Fn:
   +cs = H.codes(s)
-  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, fn.pick(cs, "sin", FSin{}, fn.pick(cs, "cos", FCos{}, fn.pick(cs, "log10", FLog10{}, FNone{}))))))
+  fn.pick(cs, "exp", FExp{}, fn.pick(cs, "log", FLog{}, fn.pick(cs, "pow", FPow{}, fn.pick(cs, "sin", FSin{}, fn.pick(cs, "cos", FCos{}, fn.pick(cs, "log10", FLog10{}, fn.pick(cs, "atan", FAtan{}, FNone{})))))))
 
 def nat(s: String) -> Nat:
   U32.to_nat(Maybe.default(&2, U32, U32.read(s), 0))

@@ -17,6 +17,9 @@ type R3 is Data:
 type R4 is Data:
   R4{ah: U32, al: U32, bh: U32, bl: U32, ch: U32, cl: U32, dh: U32, dl: U32}
 
+type R7 is Data:
+  R7{ah: U32, al: U32, bh: U32, bl: U32, ch: U32, cl: U32, dh: U32, dl: U32, eh: U32, el: U32, fh: U32, fl: U32, gh: U32, gl: U32}
+
 # bit j of k
 def bit(+k: U32, j: Nat) -> Bool:
   U32.is_ne(U32.and(U32.shrn(k, j), 1), 0)

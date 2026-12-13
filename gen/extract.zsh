@@ -91,6 +91,28 @@ sed -n '/^\.tab = {/,/^},/p' $d/e_pow_log_data.c | grep '^A(' > $out/pow_tab.txt
 sed -n 's/^static const double [a-z0-9_]* = \([0-9.e+-]*\);.*/\1/p' $d/e_log10.c > $out/log10_consts.txt
 (( $(wc -l < $out/log10_consts.txt) == 4 )) || { print -u2 "extract: e_log10.c changed"; exit 1 }
 
+# uatan.tbl: cij[241][7] (x0 and the coefficients about it, for x in
+# (1/16, 1)), big-endian words joined, 15 rows of 0 padding it to 256 rows
+{
+  sed -n '/^#ifdef BIG_ENDI/,/^#else/p' $d/uatan.tbl |
+    grep -o '0X[0-9A-Fa-f]\{8\}, *0X[0-9A-Fa-f]\{8\}' |
+    sed 's/^0X\(........\), *0X\(........\)$/0x\1\2/'
+  repeat 105 print 0x0000000000000000
+} > $out/atan_tab.txt
+(( $(wc -l < $out/atan_tab.txt) == 1792 )) || { print -u2 "extract: uatan.tbl has not 241 rows"; exit 1 }
+
+# atnat.h's constants that s_atan.c uses (d3..d13, a, b, c, d, e, hpi,
+# mhpi, hpi1: big-endian words joined), s_atan.c's TWO52, dla.h's CN
+{
+  for n in d3 d5 d7 d9 d11 d13 a b c d e hpi mhpi hpi1; do
+    sed -n '/^#ifdef BIG_ENDI/,/^#else/p' $d/atnat.h |
+      sed -n "s/^\/\*\*\/ $n  *= {{0x\(........\), 0x\(........\)} },.*/0x\1\2/p"
+  done
+  sed -n 's/^#define  *TWO52  *\(0x[0-9a-f.]*p[0-9]*\)$/\1/p' $d/s_atan.c
+  sed -n 's/^#define  *CN  *\([0-9.]*\)$/\1/p' $d/dla.h
+} > $out/atan_consts.txt
+(( $(wc -l < $out/atan_consts.txt) == 16 )) || { print -u2 "extract: atnat.h, s_atan.c, dla.h changed"; exit 1 }
+
 # branred.h: toverp[75], 2/pi in base 2^24 (decimal), padded with 0 to 128
 {
   sed -n '/^static const double toverp\[75\]/,/};/p' $d/branred.h | tail -n +2 |

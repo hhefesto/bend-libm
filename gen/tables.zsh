@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
-# Write ExpTab.bend, LogTab.bend, PowTab.bend, SinTab.bend and Log10Tab.bend
-# from gen/*.txt
-# (gen/extract.zsh's cut of glibc's data files) with tools/Table.bend:
+# Write ExpTab.bend, LogTab.bend, PowTab.bend, SinTab.bend, Log10Tab.bend
+# and AtanTab.bend from gen/*.txt (gen/extract.zsh's cut of glibc's data
+# files) with tools/Table.bend:
 #
 #   zsh gen/tables.zsh [OUT_DIR]       (OUT_DIR: the repository by default)
 #
@@ -69,3 +69,15 @@ cd $root
     '# log10_c2 log10_2hi, log10_c3 log10_2lo.' ''
   $tmp/table gen/log10_consts.txt log10_c 0 0
 } > $out/Log10Tab.bend
+
+{
+  print -l 'import Base' 'import ./Tab.bend as T' 'import ../bend-collections/src/math/f64.bend as D' '' \
+    '# glibc 2.42 sysdeps/ieee754/dbl-64: uatan.tbl, atnat.h, s_atan.c, dla.h.' \
+    '# atan_tab row i = cij[i] (x0, then the coefficients about it; rows 241 to' \
+    '# 255 are 0, never read); atan_c0..atan_c5 d3, d5, d7, d9, d11, d13, atan_c6..' \
+    '# atan_c10 a, b, c, d, e (the branches'"'"' bounds), atan_c11 hpi, atan_c12 mhpi,' \
+    '# atan_c13 hpi1, atan_c14 TWO52, atan_c15 CN.' ''
+  $tmp/table gen/atan_tab.txt atan_tab 7 8
+  print
+  $tmp/table gen/atan_consts.txt atan_c 0 0
+} > $out/AtanTab.bend
