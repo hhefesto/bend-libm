@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Dec" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Spline" "Dec" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -43,6 +43,14 @@
       '';
 
       checks.${system} = {
+        spline = inSource "spline" [ pkgs.clang ] ''
+          cd test
+          bend SplineTest.bend --verdict 2>&1 | tee kernel.log
+          grep -Fxq 'ALL PROOFS CHECK' kernel.log
+          bend SplineTest.bend -o spline-test
+          ./spline-test
+        '';
+
         fft = inSource "fft" [ pkgs.clang ] ''
           cd test
           bend FftTest.bend --verdict 2>&1 | tee kernel.log

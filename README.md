@@ -147,6 +147,21 @@ Each test runs its cases one after another: each asks the C library
 through an IO effect, and IO is a sequence (the dec check runs eight seeds
 as eight processes instead). Not proved: checked.
 
+## Cubic spline interpolation
+
+`Spline.bend`: `fit(samples, left, right)` takes at least two
+`Sample{x, y}` values in strictly increasing x order and an independent
+`Natural{}` or `Slope{m}` constraint at either end. It returns `None` on
+bad order, nonfinite input, overflowing adjacent spacing or nonfinite
+curvatures. `at(spline, x)` uses the right segment at an inner knot and
+extends the end cubics outside. Its meaning over the reals is the unique
+C² interpolant; floating-point arithmetic can overflow or lose accuracy,
+especially on ill-conditioned grids. Fit is linear work: the elimination
+and substitution recurrences are ordered. Evaluation walks a balanced
+interval index in O(log n); share the result of fit across parallel queries.
+The `spline` check exercises a clamped cubic on an irregular grid, a
+natural arch, extrapolation and rejected inputs; it is not an error bound.
+
 ## License
 
 LGPL-2.1-or-later (`LICENSE`), as the glibc code it is a translation of
