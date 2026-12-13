@@ -1,0 +1,90 @@
+{
+  "nodes": {
+    "bend-collections": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794253068,
+        "narHash": "sha256-EJX/47lzuIiCoOaE5B30K5E3FuUu/6XcQ85RIOTY6ms=",
+        "owner": "Giulio2002",
+        "repo": "bend-collections",
+        "rev": "4a2821dbcaeb8b57f6a6c61e18483750aedae07d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Giulio2002",
+        "ref": "4a2821d",
+        "repo": "bend-collections",
+        "type": "github"
+      }
+    },
+    "bend-frp": {
+      "inputs": {
+        "bend2": "bend2",
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1797040890,
+        "narHash": "sha256-zWmAqlrWtd4HVLSw8fbDl3CkjemNBAxclIWObbFnEdc=",
+        "owner": "hhefesto",
+        "repo": "bend-frp",
+        "rev": "65979732cdec385766ec2ebf949c7e7d17cc31fe",
+        "type": "github"
+      },
+      "original": {
+        "owner": "hhefesto",
+        "repo": "bend-frp",
+        "type": "github"
+      }
+    },
+    "bend2": {
+      "inputs": {
+        "nixpkgs": [
+          "bend-frp",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1793708264,
+        "narHash": "sha256-nc1M5EKRw6k9xgIsHgsnjkSw/PjU7iD3mdr3OVC/yuI=",
+        "owner": "bendlang",
+        "repo": "bend",
+        "rev": "0ba4e5ec0d3c9e93d653883b9184488468040001",
+        "type": "github"
+      },
+      "original": {
+        "owner": "bendlang",
+        "repo": "bend",
+        "rev": "0ba4e5ec0d3c9e93d653883b9184488468040001",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1783522502,
+        "narHash": "sha256-iffAls3iaNTyJC2faYcUXSI+Gp02cDjYl+MygxKl2GI=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0bb7ec54c8483066ec9d7720e780a5caa71f8612",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "bend-collections": "bend-collections",
+        "bend-frp": "bend-frp",
+        "nixpkgs": [
+          "bend-frp",
+          "nixpkgs"
+        ]
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

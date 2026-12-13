@@ -67,7 +67,8 @@
           (cd test && bend Test.bend -o ../t)
           export GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA
           ${lib.concatMapStrings (f: lib.concatMapStrings (s: ''
-            ./t ${f} 200000 ${s} | tail -21
+            ./t ${f} 200000 ${s} > r.log || { tail -21 r.log; exit 1; }
+            tail -1 r.log
           '') seeds) functions}
         '';
       };
