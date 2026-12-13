@@ -1,5 +1,6 @@
 #!/usr/bin/env zsh
-# Write ExpTab.bend, LogTab.bend, PowTab.bend and SinTab.bend from gen/*.txt
+# Write ExpTab.bend, LogTab.bend, PowTab.bend, SinTab.bend and Log10Tab.bend
+# from gen/*.txt
 # (gen/extract.zsh's cut of glibc's data files) with tools/Table.bend:
 #
 #   zsh gen/tables.zsh [OUT_DIR]       (OUT_DIR: the repository by default)
@@ -61,3 +62,10 @@ cd $root
   print
   $tmp/table gen/toverp.txt toverp 1 7
 } > $out/SinTab.bend
+
+{
+  print -l 'import Base' 'import ../bend-collections/src/math/f64.bend as D' '' \
+    '# glibc 2.42 sysdeps/ieee754/dbl-64/e_log10.c: log10_c0 two54, log10_c1 ivln10,' \
+    '# log10_c2 log10_2hi, log10_c3 log10_2lo.' ''
+  $tmp/table gen/log10_consts.txt log10_c 0 0
+} > $out/Log10Tab.bend

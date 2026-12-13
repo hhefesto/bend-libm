@@ -86,6 +86,11 @@ sed -n '/^\.tab = {/,/^},/p' $d/e_pow_log_data.c | grep '^A(' > $out/pow_tab.txt
 } > $out/branred_consts.txt
 (( $(wc -l < $out/branred_consts.txt) == 10 )) || { print -u2 "extract: branred.h, dla.h changed"; exit 1 }
 
+# e_log10.c's constants as the compiler reads them (two54, ivln10,
+# log10_2hi, log10_2lo, in decimal; each line's comment gives its bits)
+sed -n 's/^static const double [a-z0-9_]* = \([0-9.e+-]*\);.*/\1/p' $d/e_log10.c > $out/log10_consts.txt
+(( $(wc -l < $out/log10_consts.txt) == 4 )) || { print -u2 "extract: e_log10.c changed"; exit 1 }
+
 # branred.h: toverp[75], 2/pi in base 2^24 (decimal), padded with 0 to 128
 {
   sed -n '/^static const double toverp\[75\]/,/};/p' $d/branred.h | tail -n +2 |
