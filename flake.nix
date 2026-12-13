@@ -1,0 +1,75 @@
+{
+  description = "bend-libm: glibc's binary64 math functions (exp, log, ...) in Bend, bit for bit, on software binary64";
+
+  inputs = {
+    # the pinned Bend (2.0.39), as the other bend-* libraries'
+    bend-frp.url = "github:hhefesto/bend-frp";
+    nixpkgs.follows = "bend-frp/nixpkgs";
+    # software binary64 (src/math/f64.bend), put beside this one
+    bend-collections = { url = "github:Giulio2002/bend-collections/4a2821d"; flake = false; };
+  };
+
+  outputs = inputs@{ self, nixpkgs, bend-frp, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      lib = pkgs.lib;
+      bend = bend-frp.packages.${system}.bend;
+      deps = [ "collections" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "tools/Table" ];
+      # the functions test/Test.bend compares with the machine's glibc
+      functions = [ "exp" "log" ];
+      seeds = [ "12345" "777" "31337" ];
+      inSource = name: tools: script:
+        pkgs.runCommand "bend-libm-${name}" { nativeBuildInputs = [ bend ] ++ tools; } ''
+          export HOME=$TMPDIR BEND_NO_TELEMETRY=1 LANG=C.UTF-8 LC_ALL=C.UTF-8
+          mkdir w
+          cp -r ${self} w/bend-libm
+          ${lib.concatMapStrings (x: "cp -r ${inputs."bend-${x}"} w/bend-${x}\n") deps}
+          chmod -R u+w w
+          cd w/bend-libm
+          ${script}
+          touch $out
+        '';
+    in {
+      # the source, to put beside a Bend program as bend-libm/ (with
+      # bend-collections/ beside it)
+      packages.${system}.default = pkgs.runCommand "bend-libm" { } ''
+        cp -r ${self} $out
+        chmod u+w $out
+        rm -f $out/flake.nix $out/flake.lock
+      '';
+
+      checks.${system} = {
+        modules = inSource "modules" [ ] (lib.concatMapStrings (m: ''
+          echo "== ${m}"
+          (cd ${builtins.dirOf m} && bend ${builtins.baseNameOf m}.bend --check-only 2>&1) | tee m.log
+          grep -q 'ALL PROOFS CHECK' m.log
+        '') modules);
+
+        # gen/*.txt are glibc's numbers (cut anew from its source), and the
+        # tables are tools/Table.bend's text of them
+        tables = inSource "tables" [ pkgs.zsh pkgs.clang pkgs.gnutar pkgs.xz ] ''
+          tar xf ${pkgs.glibc.src}
+          mkdir fresh && cp gen/*.zsh fresh/
+          zsh fresh/extract.zsh $PWD/glibc-*
+          for f in gen/*.txt; do cmp $f fresh/$(basename $f); done
+          mkdir out
+          zsh gen/tables.zsh $PWD/out
+          cmp out/ExpTab.bend ExpTab.bend
+          cmp out/LogTab.bend LogTab.bend
+        '';
+
+        # each function against the machine's glibc (its generic routines:
+        # the tunable turns off the FMA variants), bit for bit
+        libm = inSource "libm" [ pkgs.clang ] ''
+          [ "${pkgs.glibc.version}" = 2.42 ]
+          (cd test && bend Test.bend -o ../t)
+          export GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA
+          ${lib.concatMapStrings (f: lib.concatMapStrings (s: ''
+            ./t ${f} 200000 ${s} | tail -21
+          '') seeds) functions}
+        '';
+      };
+    };
+}
