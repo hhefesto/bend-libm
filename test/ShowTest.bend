@@ -1,0 +1,141 @@
+import Base
+import ../../bend-collections/src/math/f64.bend as D
+import ../Hex.bend as H
+import ../Dec.bend as Dec
+import ../Show.bend as Show
+
+# Show.bend against an independent show built on glibc (hshow.c: the
+# shortest digits found by printing at each precision and reading back), in
+# one process:
+#
+#   bend test/ShowTest.bend -o s && ./s <count> <seed>
+#
+# First fixed cases (zeros, infinities, NaNs, powers of two and ten at the
+# edges of both styles, the least subnormal and normal numbers, the
+# greatest double, whole numbers past 2^53), then <count> drawn doubles:
+# any bit pattern, a small integer over a power of two, a decimal text,
+# a power of ten and its neighbours. Compares show and aeson with the
+# oracle's; prints the first mismatches and the count; exits 1 on any.
+
+def Machine.hshow(mode: U32, hi: U32, lo: U32) -> IO(String):
+  import "./hshow.c"
+  import "./hshow.js"
+
+def next(+s: U32) -> U32:
+  +a = U32.xor(s, U32.shln(s, 13n))
+  +b = U32.xor(a, U32.shrn(a, 17n))
+  U32.xor(b, U32.shln(b, 5n))
+
+def bit(+r: U32, +k: Nat) -> Bool:
+  U32.is_eq(U32.and(U32.shrn(r, k), 1), 1)
+
+def pick(+b: Bool, s: String) -> String:
+  Bool.pick(String, b, s, "")
+
+def pow2(k: Nat) -> D.F64:
+  match k:
+    case 0n:
+      D.one()
+    case 1n+p:
+      +h = pow2(p)
+      D.add(h, h)
+
+def neg(+b: Bool, +x: D.F64) -> D.F64:
+  Bool.pick(D.F64, b, D.neg(x), x)
+
+def tie(+r1: U32, +r2: U32) -> D.F64:
+  +n = U32.or(U32.and(r1, 1048575), 1)
+  neg(bit(r2, 31n), D.div(D.of_nat(U32.to_nat(n)), pow2(U32.to_nat(U32.add(1, U32.mod(r2, 40))))))
+
+def digits(+r: U32) -> String:
+  U32.show(U32.shrn(r, U32.to_nat(U32.mod(r, 28))))
+
+def text(+r1: U32, +r2: U32) -> D.F64:
+  Dec.read(pick(bit(r1, 30n), "-") ++ digits(r2) ++ pick(bit(r1, 29n), "." ++ digits(next(r2))) ++ "e" ++ pick(bit(r1, 28n), "-") ++ U32.show(U32.mod(r1, Bool.pick(U32, bit(r1, 27n), 330, 25))))
+
+def ten(+r1: U32, +r2: U32) -> D.F64:
+  +k = U32.mod(r2, 40)
+  +base = Dec.read(Bool.pick(String, bit(r1, 0n), "9.99999950000000", "9.9999995") ++ U32.show(U32.mod(U32.shrn(r1, 2n), 10)) ++ "e" ++ pick(bit(r1, 1n), "-") ++ U32.show(k))
+  Bool.pick(D.F64, bit(r1, 5n), Dec.read("1e" ++ pick(bit(r1, 1n), "-") ++ U32.show(k)), base)
+
+def double(+k: U32, +r1: U32, +r2: U32) -> D.F64:
+  match k:
+    case 0:
+      D.of_bits(r1, r2)
+    case 1:
+      tie(r1, r2)
+    case 2:
+      text(r1, r2)
+    case _:
+      ten(r1, r2)
+
+def values() -> List<&2, String>:
+  ["0", "-0", "1", "-1", "0.1", "-0.1", "0.5", "5", "10", "0.01", "0.09999999999999999", "9999999", "10000000", "12345678", "1e7", "1e8", "1e21", "1e22", "1e23", "9007199254740992", "9007199254740993", "18014398509481984", "1e300", "1e308", "1.7976931348623157e308", "2.2250738585072014e-308", "2.225073858507201e-308", "4.9406564584124654e-324", "1e-323", "1e-310", "0.30000000000000004", "1388.2130084863541", "0.15", "0.015", "1486.6", "1643", "13300", "1e-10", "1e-34", "123456789012345680000", "8.98846567431158e307", "1.1125369292536007e-308", "0.0001", "0.001", "inf", "-inf", "nan", "-nan", "2", "4", "1024", "0.25", "0.125", "1e15", "1e16", "1e17", "5e-324", "2.5", "100", "1000000"]
+
+def report(+mode: U32, +x: D.F64, +mine: String, +theirs: String, +fails: Nat, ok: Bool) -> IO(Nat):
+  match ok:
+    case True{}:
+      IO.pure(Nat, fails)
+    case False{}:
+      do IO<Nat>:
+        Bool.pick(IO(Unit), Nat.is_lt(fails, 60n), IO.print("MISMATCH " ++ Bool.pick(String, U32.is_eq(mode, 0), "show ", "aeson ") ++ H.bits(x) ++ " bend=[" ++ mine ++ "] oracle=[" ++ theirs ++ "]"), IO.pure(Unit, Unit{}))
+        return Nat.add(fails, 1n)
+
+def one(+mode: U32, +x: D.F64, +fails: Nat) -> IO(Nat):
+  +mine = Bool.pick(String, U32.is_eq(mode, 0), Show.show(x), Show.aeson(x))
+  do IO<Nat>:
+    +theirs : String <- Machine.hshow(mode, D.word_hi(x), D.word_lo(x))
+    report(mode, x, mine, theirs, fails, String.eq(mine, theirs))
+
+def both(+x: D.F64, +fails: Nat) -> IO(Nat):
+  do IO<Nat>:
+    r : Nat <- one(0, x, fails)
+    one(1, x, r)
+
+def fixed(vs: List<&2, String>, +fails: Nat) -> IO(Nat):
+  match vs:
+    case Nil{}:
+      IO.pure(Nat, fails)
+    case Con{+v, t}:
+      do IO<Nat>:
+        r : Nat <- both(Dec.read(v), fails)
+        fixed(t, r)
+
+def run(n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
+  match n:
+    case 0n:
+      IO.pure(Nat, fails)
+    case 1n+p:
+      +s1 = next(s)
+      +s2 = next(s1)
+      +s3 = next(s2)
+      do IO<Nat>:
+        r : Nat <- both(double(U32.mod(s1, 4), s2, s3), fails)
+        run(p, s3, r)
+
+def nat(s: String) -> Nat:
+  U32.to_nat(Maybe.default(&2, U32, U32.read(s), 0))
+
+def seed(s: String) -> U32:
+  Maybe.default(&2, U32, U32.read(s), 1)
+
+def args2(xs: List<String>) -> List<&2, String>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{x, t}:
+      x <> args2(t)
+
+def arg(+args: List<&2, String>, n: Nat) -> String:
+  Maybe.default(&2, String, List.get(&2, String, args, n), "")
+
+def main() -> IO(Unit):
+  do IO<Unit>:
+    args : List<String> <- IO.args()
+    +a : List<&2, String> = args2(args)
+    +count : Nat = nat(arg(a, 1n))
+    +f1 : Nat <- fixed(values(), 0n)
+    IO.print("fixed: " ++ Nat.show(List.length(&2, String, values())) ++ " doubles, " ++ Nat.show(f1) ++ " mismatches")
+    +fails : Nat <- run(count, seed(arg(a, 2n)), f1)
+    IO.print("show: " ++ Nat.show(count) ++ " doubles, " ++ Nat.show(Nat.sub(fails, f1)) ++ " mismatches")
+    Bool.pick(IO(Unit), Nat.is_eq(fails, 0n), IO.pure(Unit, Unit{}), IO.exit(1))

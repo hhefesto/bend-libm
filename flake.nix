@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "Sse" "Float32" "Linear" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "Show" "Sse" "Float32" "Linear" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -147,6 +147,24 @@
           head -1 f1.log
           tail -qn1 f*.log
           [ $fail = 0 ] || { grep -h MISMATCH f*.log | head -20; exit 1; }
+        '';
+
+        # Show.show and Show.aeson against an independent Haskell show in C
+        # (test/hshow.c, on glibc's exact printf and strtod): the fixed
+        # cases, then four seeds' draws side by side
+        show = inSource "show" [ pkgs.clang ] ''
+          (cd test && bend ShowTest.bend -o ../s)
+          export LC_ALL=C
+          pids=""
+          for s in 1 2 3 4; do
+            ./s 10000 $((s * 7919)) > s$s.log 2>&1 &
+            pids="$pids $!"
+          done
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          head -1 s1.log
+          tail -qn1 s*.log
+          [ $fail = 0 ] || { grep -h MISMATCH s*.log | head -20; exit 1; }
         '';
 
         # Dec.strtod and Dec.atoi against the machine's strtod and atoi on

@@ -129,6 +129,17 @@ rounded once at the precision, a tie to the even digit, as glibc's
 quirk is kept: `%#g` of a number that rounds up from `%f`'s range into
 `%e`'s keeps `%f`'s fraction digits (`%#g` of 999999.5 is `1.e+06`).
 
+`Show.bend` writes a double as Haskell does: `Show.show(x)` is GHC's
+`show :: Double -> String` (`0.1`, `5.0`, `1.0e-2`, `9.999999999999999e22`
+for 1e23, `-0.0`, `NaN`, `Infinity`) and `Show.aeson(x)` is aeson's
+`encode (toJSON x)` (`null` for a NaN or an infinity, `1500` for a whole
+number, `0.15`, `1.5e-2`). Both are built on `Show.digits(x)`, GHC's
+`floatToDigits`: Burger and Dybvig's fewest digits strictly inside x's
+rounding interval, the nearest of them, the larger on an exact tie,
+subnormals included. Checked against an independent oracle in C on
+glibc's exact `printf` and `strtod` (test/hshow.c; 60,000 drawn doubles
+and the edge cases, 0 differences).
+
 `Sse.bend` is binary64 arithmetic as x86-64's SSE2 instructions do it,
 NaNs included: F64 answers its canonical NaN, x86 keeps a NaN operand's
 bits (the destination's when both are NaN) and makes inf - inf and its
