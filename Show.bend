@@ -20,6 +20,9 @@ import ./Fmt.bend as Fmt
 #               the leading ones (Scientific's base10Exponent from 0 to
 #               1024), and Scientific's Generic text otherwise ("0.15",
 #               "1388.2130084863541", "1.5e-2")
+#   gfloat(d, x)  showGFloat (Just d) x "": d decimals, fixed for
+#               0.1 <= |x| < 10^7, d.ddde<n> otherwise, the shortest
+#               digits rounded half to even (GHC's roundTo)
 #
 # The digits are worked out exactly on bend-json's big naturals, as
 # Double.bend's db.digits does for the normal numbers. Subnormals, and the
@@ -124,3 +127,94 @@ def whole(+d: Digits) -> String:
 # aeson's encode of toJSON x
 def aeson(+x: D.F64) -> String:
   DB.db.if(String, D.is_finite(x), u => DB.db.if(String, D.is_zero(x), v => "0", v => sign(x) ++ whole(digits(x))), u => "null")
+
+# ---- a number of decimals ----
+
+# GHC's roundTo: ds to n digits (zeros after the last), rounded half to
+# even, with the carry out of the first digit (1: the digits are 1 and the
+# n that follow)
+type Rounded is Data:
+  Rounded{carry: Nat, ds: List<&2, Nat>}
+
+def zero_digits(n: Nat) -> List<&2, Nat>:
+  match n:
+    case 0n:
+      []
+    case 1n+p:
+      0n <> zero_digits(p)
+
+def all_zero(ds: List<&2, Nat>) -> Bool:
+  match ds:
+    case Nil{}:
+      True{}
+    case Con{d, t}:
+      Nat.is_eq(d, 0n) && all_zero(t)
+
+# digit i, the carry from the digits after it added
+def carry_into(+i: Nat, r: Rounded) -> Rounded:
+  Rounded{+c, +t} = r
+  +j = Nat.add(c, i)
+  Bool.pick(Rounded, Nat.is_eq(j, 10n), Rounded{1n, 0n <> t}, Rounded{0n, j <> t})
+
+# ev: the digit before is even (GHC starts with True)
+def round_go(n: Nat, +ev: Bool, ds: List<&2, Nat>) -> Rounded:
+  match n ds:
+    case _ Nil{}:
+      Rounded{0n, zero_digits(n)}
+    case 0n Con{+x, t}:
+      Rounded{Bool.pick(Nat, Nat.is_eq(x, 5n) && ev && all_zero(t), 0n, Bool.pick(Nat, Nat.is_ge(x, 5n), 1n, 0n)), []}
+    case 1n+p Con{+i, t}:
+      carry_into(i, round_go(p, Nat.is_eq(Nat.mod(i, 2n), 0n), t))
+
+def lead_one(r: Rounded) -> Rounded:
+  Rounded{+c, +t} = r
+  Bool.pick(Rounded, Nat.is_eq(c, 0n), Rounded{0n, t}, Rounded{1n, 1n <> t})
+
+def round_to(n: Nat, ds: List<&2, Nat>) -> Rounded:
+  lead_one(round_go(n, True{}, ds))
+
+def init(ds: List<&2, Nat>) -> List<&2, Nat>:
+  match ds:
+    case Nil{}:
+      []
+    case Con{d, Nil{}}:
+      []
+    case Con{d, t}:
+      d <> init(t)
+
+def fixed_r(+e: Nat, r: Rounded) -> String:
+  Rounded{+c, +ds} = r
+  +rs = dstr(List.drop(&2, Nat, ds, Nat.add(e, c)))
+  or0(dstr(List.take(&2, Nat, ds, Nat.add(e, c)))) ++ Bool.pick(String, String.eq(rs, ""), "", "." ++ rs)
+
+# FFFixed with dec decimals, e (k - 1000) at least 0
+def fixed_at(+dec: Nat, ds: List<&2, Nat>, +e: Nat) -> String:
+  fixed_r(e, round_to(Nat.add(dec, e), ds))
+
+def exponent_ds(+one: Bool, +k2: Nat, kept: List<&2, Nat>) -> String:
+  match kept:
+    case Nil{}:
+      "0e0"
+    case Con{+d, t}:
+      Nat.show(d) ++ Bool.pick(String, one, "", "." ++ dstr(t)) ++ "e" ++ signed(k2)
+
+def exponent_r(+one: Bool, +k: Nat, r: Rounded) -> String:
+  Rounded{+c, +r2} = r
+  exponent_ds(one, Nat.sub(Nat.add(k, c), 1n), Bool.pick(List<&2, Nat>, Nat.is_eq(c, 0n), r2, init(r2)))
+
+# FFExponent with dec decimals (GHC takes at least one; none writes the
+# one digit and no point)
+def exponent_at(+dec: Nat, ds: List<&2, Nat>, +k: Nat) -> String:
+  +one = Nat.is_eq(dec, 0n)
+  exponent_r(one, k, round_to(Bool.pick(Nat, one, 1n, Nat.add(Nat.max(dec, 1n), 1n)), ds))
+
+def gfloat_of(+dec: Nat, d: Digits) -> String:
+  Digits{+ds, +k} = d
+  Bool.pick(String, Nat.is_ge(k, 1000n) && Nat.is_ge(1007n, k), fixed_at(dec, ds, Nat.sub(k, 1000n)), exponent_at(dec, ds, k))
+
+# showGFloat (Just dec) :: Double -> ShowS, applied to "": fixed with dec
+# decimals for 0.1 <= |x| < 10^7 (and zero), d.ddddde<n> otherwise, the
+# shortest digits rounded half to even ("0.12" for 0.125 at two, "0.14"
+# for 0.135); "-" before a negative number or a negative zero
+def gfloat(+dec: Nat, +x: D.F64) -> String:
+  DB.db.if(String, D.is_nan(x), u => "NaN", u => sign(x) ++ DB.db.if(String, D.is_finite(x), v => DB.db.if(String, D.is_zero(x), w => fixed_at(dec, [0n], 0n), w => gfloat_of(dec, digits(x))), v => "Infinity"))

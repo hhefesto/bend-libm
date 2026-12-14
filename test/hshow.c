@@ -1,6 +1,7 @@
 // An independent Haskell show and aeson encode of a double, for the tests:
 // Machine.hshow(mode, hi, lo) answers, for the double with those bits,
-// Haskell's show (mode 0) or aeson's encode of toJSON (mode 1), built on
+// Haskell's show (mode 0), aeson's encode of toJSON (mode 1) or
+// showGFloat (Just (mode - 2)) (modes 2 and up), built on
 // GHC's floatToDigits digits: the fewest digits strictly inside x's
 // rounding interval (GHC's test is strict: a text on the midpoint between
 // x and its neighbour, which strtod would read back to x when x is even,
@@ -107,7 +108,67 @@ static void generic(char* out, const char* ds, int e) {
   }
 }
 
+
+// showGFloat (Just dec) x "" (modes 2 and up: dec = mode - 2), after
+// GHC.Float's formatRealFloatAlt FFGeneric: the shortest digits rounded by
+// roundTo (half to even: a last 5 with nothing after it rounds down when
+// the digit before it, or the start, is even), fixed with dec decimals
+// for 0 <= e <= 7, d.ddd e<n> otherwise
+static int round_to(int n, const char* ds, int* out) {
+  int len = strlen(ds);
+  int r[400];
+  for (int i = 0; i < n; i++) r[i] = i < len ? ds[i] - '0' : 0;
+  int c = 0;
+  if (n < len) {
+    int x = ds[n] - '0';
+    int rest_zero = 1;
+    for (int i = n + 1; i < len; i++) if (ds[i] != '0') rest_zero = 0;
+    int even = n == 0 ? 1 : (ds[n - 1] - '0') % 2 == 0;
+    c = (x == 5 && even && rest_zero) ? 0 : (x >= 5);
+  }
+  for (int i = n - 1; i >= 0; i--) {
+    int j = r[i] + c;
+    if (j == 10) { r[i] = 0; c = 1; } else { r[i] = j; c = 0; }
+  }
+  int k = 0;
+  if (c) out[k++] = 1;
+  for (int i = 0; i < n; i++) out[k++] = r[i];
+  return c;
+}
+
+static void gfloat(char* o, int dec, const char* ds, int e) {
+  int d[400];
+  if (e >= 0 && e <= 7) {
+    int c = round_to(dec + e, ds, d);
+    int n = dec + e + c, split = e + c;
+    if (split == 0) *o++ = '0';
+    for (int i = 0; i < split; i++) *o++ = '0' + d[i];
+    if (n > split) { *o++ = '.'; for (int i = split; i < n; i++) *o++ = '0' + d[i]; }
+    *o = 0;
+  } else if (dec <= 0) {
+    int c = round_to(1, ds, d);
+    sprintf(o, "%de%d", d[0], e - 1 + c);
+  } else {
+    int c = round_to(dec + 1, ds, d);
+    *o++ = '0' + d[0];
+    *o++ = '.';
+    for (int i = 1; i <= dec; i++) *o++ = '0' + d[i];
+    sprintf(o, "e%d", e - 1 + c);
+  }
+}
+
 static void hshow(char* out, int mode, double x) {
+  if (mode >= 2) {
+    if (isnan(x)) { strcpy(out, "NaN"); return; }
+    char* o = out;
+    if (signbit(x)) *o++ = '-';
+    if (isinf(x)) { strcpy(o, "Infinity"); return; }
+    if (x == 0) { gfloat(o, mode - 2, "0", 0); return; }
+    char ds[32]; int e;
+    shortest(fabs(x), ds, &e);
+    gfloat(o, mode - 2, ds, e);
+    return;
+  }
   if (isnan(x)) { strcpy(out, mode ? "null" : "NaN"); return; }
   if (isinf(x)) { strcpy(out, mode ? "null" : (x < 0 ? "-Infinity" : "Infinity")); return; }
   if (x == 0) { strcpy(out, mode ? "0" : (signbit(x) ? "-0.0" : "0.0")); return; }

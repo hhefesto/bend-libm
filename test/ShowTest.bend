@@ -70,7 +70,17 @@ def double(+k: U32, +r1: U32, +r2: U32) -> D.F64:
       ten(r1, r2)
 
 def values() -> List<&2, String>:
-  ["0", "-0", "1", "-1", "0.1", "-0.1", "0.5", "5", "10", "0.01", "0.09999999999999999", "9999999", "10000000", "12345678", "1e7", "1e8", "1e21", "1e22", "1e23", "9007199254740992", "9007199254740993", "18014398509481984", "1e300", "1e308", "1.7976931348623157e308", "2.2250738585072014e-308", "2.225073858507201e-308", "4.9406564584124654e-324", "1e-323", "1e-310", "0.30000000000000004", "1388.2130084863541", "0.15", "0.015", "1486.6", "1643", "13300", "1e-10", "1e-34", "123456789012345680000", "8.98846567431158e307", "1.1125369292536007e-308", "0.0001", "0.001", "inf", "-inf", "nan", "-nan", "2", "4", "1024", "0.25", "0.125", "1e15", "1e16", "1e17", "5e-324", "2.5", "100", "1000000"]
+  ["0", "-0", "1", "-1", "0.1", "-0.1", "0.5", "5", "10", "0.01", "0.09999999999999999", "9999999", "10000000", "12345678", "1e7", "1e8", "1e21", "1e22", "1e23", "9007199254740992", "9007199254740993", "18014398509481984", "1e300", "1e308", "1.7976931348623157e308", "2.2250738585072014e-308", "2.225073858507201e-308", "4.9406564584124654e-324", "1e-323", "1e-310", "0.30000000000000004", "1388.2130084863541", "0.15", "0.015", "1486.6", "1643", "13300", "1e-10", "1e-34", "123456789012345680000", "8.98846567431158e307", "1.1125369292536007e-308", "0.0001", "0.001", "inf", "-inf", "nan", "-nan", "2", "4", "1024", "0.25", "0.125", "1e15", "1e16", "1e17", "5e-324", "2.5", "100", "1000000", "1.5", "0.135", "0.000125", "9.999995", "9999999.5", "0.0999995", "99999.95", "1.000005", "1.000015", "123456.785", "0.099999", "-9999999.6"]
+
+# mode 0 is show, 1 aeson's encode, 2 + d showGFloat (Just d)
+def name_n(n: Nat) -> String:
+  match n:
+    case 0n:
+      "show"
+    case 1n:
+      "aeson"
+    case 2n+d:
+      "gfloat " ++ Nat.show(d)
 
 def report(+mode: U32, +x: D.F64, +mine: String, +theirs: String, +fails: Nat, ok: Bool) -> IO(Nat):
   match ok:
@@ -78,11 +88,20 @@ def report(+mode: U32, +x: D.F64, +mine: String, +theirs: String, +fails: Nat, o
       IO.pure(Nat, fails)
     case False{}:
       do IO<Nat>:
-        Bool.pick(IO(Unit), Nat.is_lt(fails, 60n), IO.print("MISMATCH " ++ Bool.pick(String, U32.is_eq(mode, 0), "show ", "aeson ") ++ H.bits(x) ++ " bend=[" ++ mine ++ "] oracle=[" ++ theirs ++ "]"), IO.pure(Unit, Unit{}))
+        Bool.pick(IO(Unit), Nat.is_lt(fails, 60n), IO.print("MISMATCH " ++ name_n(U32.to_nat(mode)) ++ " " ++ H.bits(x) ++ " bend=[" ++ mine ++ "] oracle=[" ++ theirs ++ "]"), IO.pure(Unit, Unit{}))
         return Nat.add(fails, 1n)
 
+def ours_n(n: Nat, +x: D.F64) -> String:
+  match n:
+    case 0n:
+      Show.show(x)
+    case 1n:
+      Show.aeson(x)
+    case 2n+d:
+      Show.gfloat(d, x)
+
 def one(+mode: U32, +x: D.F64, +fails: Nat) -> IO(Nat):
-  +mine = Bool.pick(String, U32.is_eq(mode, 0), Show.show(x), Show.aeson(x))
+  +mine = ours_n(U32.to_nat(mode), x)
   do IO<Nat>:
     +theirs : String <- Machine.hshow(mode, D.word_hi(x), D.word_lo(x))
     report(mode, x, mine, theirs, fails, String.eq(mine, theirs))
@@ -90,7 +109,10 @@ def one(+mode: U32, +x: D.F64, +fails: Nat) -> IO(Nat):
 def both(+x: D.F64, +fails: Nat) -> IO(Nat):
   do IO<Nat>:
     r : Nat <- one(0, x, fails)
-    one(1, x, r)
+    r1 : Nat <- one(1, x, r)
+    r2 : Nat <- one(2, x, r1)
+    r3 : Nat <- one(4, x, r2)
+    one(7, x, r3)
 
 def fixed(vs: List<&2, String>, +fails: Nat) -> IO(Nat):
   match vs:

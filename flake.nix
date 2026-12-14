@@ -149,7 +149,8 @@
           [ $fail = 0 ] || { grep -h MISMATCH f*.log | head -20; exit 1; }
         '';
 
-        # Show.show and Show.aeson against an independent Haskell show in C
+        # Show.show, Show.aeson and Show.gfloat (0, 2, 5 decimals) against an
+        # independent Haskell show in C
         # (test/hshow.c, on glibc's exact printf and strtod): the fixed
         # cases, then four seeds' draws side by side
         show = inSource "show" [ pkgs.clang ] ''
