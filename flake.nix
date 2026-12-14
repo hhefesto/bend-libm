@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "Sse" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "Sse" "Float32" "Linear" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -69,11 +69,16 @@
           ./fft-test
         '';
 
-        modules = inSource "modules" [ ] (lib.concatMapStrings (m: ''
-          echo "== ${m}"
-          (cd ${builtins.dirOf m} && bend ${builtins.baseNameOf m}.bend --check-only 2>&1) | tee m.log
-          grep -q 'ALL PROOFS CHECK' m.log
-        '') modules);
+        # Independent definitions: let Nix schedule one check per module.
+        modules = pkgs.linkFarm "bend-libm-modules" (map (m: {
+          name = builtins.baseNameOf m;
+          path = inSource "check-${builtins.baseNameOf m}" [ ] ''
+            set -o pipefail
+            cd ${builtins.dirOf m}
+            bend ${builtins.baseNameOf m}.bend --check-only 2>&1 | tee m.log
+            grep -Fxq 'ALL PROOFS CHECK' m.log
+          '';
+        }) modules);
 
         # gen/*.txt are glibc's numbers (cut anew from its source), and the
         # tables are tools/Table.bend's text of them
@@ -165,6 +170,27 @@
         sse = inSource "sse" [ pkgs.clang ] ''
           (cd test && bend SseTest.bend -o ../s)
           ./s 200000 4242
+        '';
+
+        # Float32 conversions and arithmetic against hardware SSE binary32
+        float32 = inSource "float32" [ pkgs.clang ] ''
+          bend Float32.bend --verdict > kernel.log 2>&1 &
+          p=$!
+          (cd test && bend Float32Test.bend -o ../f32)
+          ./f32 200000 4242
+          wait "$p" || { cat kernel.log; exit 1; }
+          grep -Fx 'ALL PROOFS CHECK' kernel.log
+        '';
+
+        # Linear: BendTT laws + Gauss-Jordan, parallel normal equations, bounded LS
+        linear = inSource "linear" [ pkgs.clang ] ''
+          cd test
+          bend LinearTest.bend --verdict > kernel.log 2>&1 &
+          p=$!
+          bend LinearTest.bend -o linear-test
+          ./linear-test
+          wait "$p" || { cat kernel.log; exit 1; }
+          grep -Fx 'ALL PROOFS CHECK' kernel.log
         '';
       };
     };

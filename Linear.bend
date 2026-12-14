@@ -1,0 +1,838 @@
+import Base
+import ../bend-collections/src/math/f64.bend as D
+
+# Dense binary64 linear algebra:
+#
+#   solve(n, a, b)                 full-pivot Gauss-Jordan (|pivot| >= 1e-34),
+#                                  returning solution x and inverse A^-1
+#   solve_spd(n, a, b)             same pivot order with signed pivot >= 1e-34
+#                                  (Numerical Recipes gaussj / normal equations)
+#   normal_equations(cols, y, w)   weighted normal equations (X^T W X, X^T W y),
+#                                  accumulated in point order i = 0..m-1 with
+#                                  independent entries evaluated in parallel halves
+#   bounded_linear(cols, y, w, ps) active-set bounded weighted linear least squares
+#                                  (Fixed, Free, Limited bounds)
+#
+# Internal Gauss-Jordan mutation uses linear Base.Array<T> (no @unsafe);
+# all public inputs and outputs are reusable Data lists.
+
+type Err is Data:
+  BadDim{}
+  BadInput{}
+  Singular{}
+  NonFinite{}
+
+type Bound is Data:
+  Fixed{}
+  Free{}
+  Limited{lo: D.F64, hi: D.F64}
+
+type Param is Data:
+  Param{val: D.F64, bound: Bound}
+
+type Solved is Data:
+  Solved{x: List<&2, D.F64>, inv: List<&2, D.F64>}
+
+type Normal is Data:
+  Normal{a: List<&2, D.F64>, b: List<&2, D.F64>}
+
+type Bounded is Data:
+  Bounded{coeffs: List<&2, D.F64>, curve: List<&2, D.F64>, variances: List<&2, D.F64>}
+
+def zero() -> D.F64:
+  D.zero(False{})
+
+# 1e-34 in binary64 (0x38e09d8792fb4c49)
+def pivot_eps() -> D.F64:
+  D.of_bits(954244487, 2465942601)
+
+def min_f(+a: D.F64, +b: D.F64) -> D.F64:
+  Bool.pick(D.F64, D.le(a, b), a, b)
+
+def max_f(+a: D.F64, +b: D.F64) -> D.F64:
+  Bool.pick(D.F64, D.le(a, b), b, a)
+
+def normal_lim(eq: Bool, +x: D.F64, +a: D.F64, +b: D.F64) -> Param:
+  match eq:
+    case True{}:
+      Param{a, Fixed{}}
+    case False{}:
+      +lo = min_f(a, b)
+      +hi = max_f(a, b)
+      Param{max_f(lo, min_f(hi, x)), Limited{lo, hi}}
+
+def normal_param(p: Param) -> Param:
+  match p:
+    case Param{+x, Limited{+a, +b}}:
+      normal_lim(D.eq(a, b), x, a, b)
+    case Param{x, bd}:
+      Param{x, bd}
+
+def clamp_param(p: Param, +x: D.F64) -> D.F64:
+  match p:
+    case Param{v, Fixed{}}:
+      v
+    case Param{v, Free{}}:
+      x
+    case Param{v, Limited{+lo, +hi}}:
+      max_f(lo, min_f(hi, x))
+
+def is_movable(p: Param) -> Bool:
+  match p:
+    case Param{v, Fixed{}}:
+      False{}
+    case Param{v, _}:
+      True{}
+
+def all_finite(xs: List<&2, D.F64>) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case Con{x, t}:
+      Bool.and(D.is_finite(x), all_finite(t))
+
+def any_negative(xs: List<&2, D.F64>) -> Bool:
+  match xs:
+    case Nil{}:
+      False{}
+    case Con{x, t}:
+      Bool.or(D.lt(x, zero()), any_negative(t))
+
+# Maximum packed dimension: n*n <= 2^24 entries. This also bounds
+# the number of halvings in apack and bpack.
+def fits(n: Nat) -> Bool:
+  Nat.is_ge(4096n, n)
+
+def columns_fit(cols: List<&2, List<&2, D.F64>>, +m: Nat) -> Bool:
+  match cols:
+    case Nil{}:
+      True{}
+    case Con{c, t}:
+      Nat.is_eq(List.length(&2, D.F64, c), m) && columns_fit(t, m)
+
+def columns_finite(cols: List<&2, List<&2, D.F64>>) -> Bool:
+  match cols:
+    case Nil{}:
+      True{}
+    case Con{c, t}:
+      here rest = all_finite(c) columns_finite(t)
+      here && rest
+
+def design_fits(+cols: List<&2, List<&2, D.F64>>, +m: Nat, w: List<&2, D.F64>) -> Bool:
+  fits(List.length(&2, List<&2, D.F64>, cols)) && Nat.is_eq(List.length(&2, D.F64, w), m) && columns_fit(cols, m)
+
+def valid_data(cols: List<&2, List<&2, D.F64>>, y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Bool:
+  left right = columns_finite(cols) all_finite(y)
+  left && right && all_finite(w) && Bool.not(any_negative(w))
+
+def all_params_finite(ps: List<&2, Param>) -> Bool:
+  match ps:
+    case Nil{}:
+      True{}
+    case Con{Param{v, Limited{lo, hi}}, t}:
+      D.is_finite(v) && D.is_finite(lo) && D.is_finite(hi) && all_params_finite(t)
+    case Con{Param{v, _}, t}:
+      Bool.and(D.is_finite(v), all_params_finite(t))
+
+# ---- Array helpers (power-of-two linear arrays) ----
+
+def arr_depth_step(small: Bool, +d: Nat, +cap: Nat, +need: Nat, rec: Nat -> Nat -> Nat) -> Nat:
+  match small:
+    case True{}:
+      rec(Nat.add(d, 1n), Nat.add(cap, cap))
+    case False{}:
+      d
+
+def arr_depth_go(fuel: Nat, +d: Nat, +cap: Nat, +need: Nat) -> Nat:
+  match fuel:
+    case 0n:
+      d
+    case 1n+p:
+      arr_depth_step(Nat.is_lt(cap, need), d, cap, need, nd => nc => arr_depth_go(p, nd, nc, need))
+
+def arr_depth(+need: Nat) -> Nat:
+  arr_depth_go(24n, 0n, 1n, need)
+
+def load_f_go(xs: List<&2, D.F64>, +i: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match xs:
+    case Nil{}:
+      a
+    case Con{x, t}:
+      load_f_go(t, U32.add(i, 1), Array.set(D.F64, a, i, x))
+
+def load_f(+d: Nat, xs: List<&2, D.F64>) -> Array<D.F64>:
+  load_f_go(xs, 0, Array.new(D.F64, d, zero()))
+
+def dump_f_step(r: Array<D.F64> & D.F64, rest: Array<D.F64> -> List<&2, D.F64> -> List<&2, D.F64>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
+  match r:
+    case (a, v):
+      rest(a, v <> acc)
+
+def dump_f_go(rem: Nat, +i: U32, a: Array<D.F64>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
+  match rem:
+    case 0n:
+      List.reverse(&2, D.F64, acc)
+    case 1n+p:
+      dump_f_step(Array.get(D.F64, a, i), a1 => acc1 => dump_f_go(p, U32.add(i, 1), a1, acc1), acc)
+
+def dump_f(+n: Nat, a: Array<D.F64>) -> List<&2, D.F64>:
+  dump_f_go(n, 0, a, [])
+
+def swap_f_finish(+i: U32, +j: U32, vi: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (a2, vj):
+      Array.set(D.F64, Array.set(D.F64, a2, i, vj), j, vi)
+
+def swap_f_mid(+i: U32, +j: U32, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (a1, vi):
+      swap_f_finish(i, j, vi, Array.get(D.F64, a1, j))
+
+def swap_f(a: Array<D.F64>, +i: U32, +j: U32) -> Array<D.F64>:
+  swap_f_mid(i, j, Array.get(D.F64, a, i))
+
+# ---- Full-pivot Gauss-Jordan ----
+
+type GJ is Type:
+  GJ{a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>, failed: Bool}
+
+type Piv is Data:
+  Piv{big: D.F64, r: U32, c: U32, found: Bool, bad: Bool}
+
+def piv_update(ge: Bool, +x: D.F64, +j: U32, +k: U32, p: Piv) -> Piv:
+  match ge p:
+    case True{} Piv{big, r, c, f, bad}:
+      Piv{x, j, k, True{}, bad}
+    case False{} p0:
+      p0
+
+def piv_check_a(+j: U32, +k: U32, p: Piv, r: Array<D.F64> & D.F64) -> Array<D.F64> & Piv:
+  match p:
+    case Piv{+big, r0, c0, f0, bad0}:
+      match r:
+        case (a1, v):
+          +x = D.abs(v)
+          (a1, piv_update(D.le(big, x), x, j, k, Piv{big, r0, c0, f0, bad0}))
+
+def piv_k_act(z: Bool, gt1: Bool, +n: U32, +j: U32, +k: U32, a: Array<D.F64>, p: Piv) -> Array<D.F64> & Piv:
+  match z gt1:
+    case True{} _:
+      piv_check_a(j, k, p, Array.get(D.F64, a, U32.add(U32.mul(j, n), k)))
+    case False{} True{}:
+      match p:
+        case Piv{big, r0, c0, f0, bad0}:
+          (a, Piv{big, r0, c0, f0, True{}})
+    case False{} False{}:
+      (a, p)
+
+def piv_k_next(ap: Array<D.F64> & Piv, piv1: Array<U32>, rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+  match ap:
+    case (a1, p1):
+      rec(a1, piv1, p1)
+
+def piv_k_got(+n: U32, +j: U32, +k: U32, a: Array<D.F64>, p: Piv, r: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+  match r:
+    case (piv1, +pk):
+      piv_k_next(piv_k_act(U32.is_eq(pk, 0), U32.is_gt(pk, 1), n, j, k, a, p), piv1, rec)
+
+def piv_k_loop(rem: Nat, +n: U32, +j: U32, +k: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
+  match rem:
+    case 0n:
+      (a, (piv, p))
+    case 1n+q:
+      piv_k_got(n, j, k, a, p, Array.get(U32, piv, k), a1 => piv1 => p1 => piv_k_loop(q, n, j, U32.add(k, 1), a1, piv1, p1))
+
+def piv_j_run(skip: Bool, +n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
+  match skip:
+    case True{}:
+      (a, (piv, p))
+    case False{}:
+      piv_k_loop(n_nat, n, j, 0, a, piv, p)
+
+def piv_j_next(res: Array<D.F64> & (Array<U32> & Piv), rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+  match res:
+    case (a1, (piv1, p1)):
+      rec(a1, piv1, p1)
+
+def piv_j_got(+n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, p: Piv, r: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+  match r:
+    case (piv1, +pj):
+      piv_j_next(piv_j_run(U32.is_eq(pj, 1), n_nat, n, j, a, piv1, p), rec)
+
+def piv_j_loop(rem: Nat, +n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
+  match rem:
+    case 0n:
+      (a, (piv, p))
+    case 1n+q:
+      piv_j_got(n_nat, n, j, a, p, Array.get(U32, piv, j), a1 => piv1 => p1 => piv_j_loop(q, n_nat, n, U32.add(j, 1), a1, piv1, p1))
+
+def swap_row_loop(rem: Nat, +n: U32, +r: U32, +c: U32, +k: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match rem:
+    case 0n:
+      a
+    case 1n+q:
+      swap_row_loop(q, n, r, c, U32.add(k, 1), swap_f(a, U32.add(U32.mul(r, n), k), U32.add(U32.mul(c, n), k)))
+
+def swap_rows_if(diff: Bool, +n_nat: Nat, +n: U32, +r: U32, +c: U32, a: Array<D.F64>, b: Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
+  match diff:
+    case False{}:
+      (a, b)
+    case True{}:
+      (swap_row_loop(n_nat, n, r, c, 0, a), swap_f(b, r, c))
+
+def scale_f_set(+idx: U32, +inv: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (a1, v):
+      Array.set(D.F64, a1, idx, D.mul(v, inv))
+
+def scale_row_loop(rem: Nat, +n: U32, +c: U32, +k: U32, +inv: D.F64, a: Array<D.F64>) -> Array<D.F64>:
+  match rem:
+    case 0n:
+      a
+    case 1n+q:
+      +idx = U32.add(U32.mul(c, n), k)
+      scale_row_loop(q, n, c, U32.add(k, 1), inv, scale_f_set(idx, inv, Array.get(D.F64, a, idx)))
+
+def elim_k_set(+jidx: U32, +x: D.F64, +fac: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (a2, v):
+      Array.set(D.F64, a2, jidx, D.sub(v, D.mul(x, fac)))
+
+def elim_k_read(+jidx: U32, +fac: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (a1, x):
+      elim_k_set(jidx, x, fac, Array.get(D.F64, a1, jidx))
+
+def elim_k_loop(rem: Nat, +n: U32, +c: U32, +j: U32, +k: U32, +fac: D.F64, a: Array<D.F64>) -> Array<D.F64>:
+  match rem:
+    case 0n:
+      a
+    case 1n+q:
+      +cidx = U32.add(U32.mul(c, n), k)
+      +jidx = U32.add(U32.mul(j, n), k)
+      elim_k_loop(q, n, c, j, U32.add(k, 1), fac, elim_k_read(jidx, fac, Array.get(D.F64, a, cidx)))
+
+def elim_b_set(+j: U32, +xc: D.F64, +fac: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (b2, vj):
+      Array.set(D.F64, b2, j, D.sub(vj, D.mul(xc, fac)))
+
+def elim_b_read(+j: U32, +fac: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
+  match r:
+    case (b1, xc):
+      elim_b_set(j, xc, fac, Array.get(D.F64, b1, j))
+
+def elim_j_with_fac(+n_nat: Nat, +n: U32, +c: U32, +j: U32, b: Array<D.F64>, r: Array<D.F64> & D.F64) -> Array<D.F64> & Array<D.F64>:
+  match r:
+    case (a1, +fac):
+      a2 = Array.set(D.F64, a1, U32.add(U32.mul(j, n), c), zero())
+      a3 = elim_k_loop(n_nat, n, c, j, 0, fac, a2)
+      b1 = elim_b_read(j, fac, Array.get(D.F64, b, c))
+      (a3, b1)
+
+def elim_j_if(same: Bool, +n_nat: Nat, +n: U32, +c: U32, +j: U32, a: Array<D.F64>, b: Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
+  match same:
+    case True{}:
+      (a, b)
+    case False{}:
+      elim_j_with_fac(n_nat, n, c, j, b, Array.get(D.F64, a, U32.add(U32.mul(j, n), c)))
+
+def elim_j_next(ab: Array<D.F64> & Array<D.F64>, rec: Array<D.F64> -> Array<D.F64> -> Array<D.F64> & Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
+  match ab:
+    case (a1, b1):
+      rec(a1, b1)
+
+def elim_j_loop(rem: Nat, +n_nat: Nat, +n: U32, +c: U32, +j: U32, a: Array<D.F64>, b: Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
+  match rem:
+    case 0n:
+      (a, b)
+    case 1n+q:
+      elim_j_next(elim_j_if(U32.is_eq(j, c), n_nat, n, c, j, a, b), a1 => b1 => elim_j_loop(q, n_nat, n, c, U32.add(j, 1), a1, b1))
+
+def pivot_bad(spd: Bool, +piv: D.F64) -> Bool:
+  +too_small = Bool.pick(Bool, spd, D.lt(piv, pivot_eps()), D.lt(D.abs(piv), pivot_eps()))
+  Bool.or(too_small, Bool.not(D.is_finite(piv)))
+
+def gj_after_elim(ab: Array<D.F64> & Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match ab:
+    case (a1, b1):
+      GJ{a1, b1, piv, rows, cols, False{}}
+
+def gj_with_pivot(bad: Bool, +n_nat: Nat, +n: U32, +c: U32, +pivot: D.F64, a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match bad:
+    case True{}:
+      GJ{a, b, piv, rows, cols, True{}}
+    case False{}:
+      +inv = D.div(D.one(), pivot)
+      a1 = Array.set(D.F64, a, U32.add(U32.mul(c, n), c), D.one())
+      a2 = scale_row_loop(n_nat, n, c, 0, inv, a1)
+      b1 = scale_f_set(c, inv, Array.get(D.F64, b, c))
+      gj_after_elim(elim_j_loop(n_nat, n_nat, n, c, 0, a2, b1), piv, rows, cols)
+
+def gj_read_pivot(spd: Bool, +n_nat: Nat, +n: U32, +c: U32, r: Array<D.F64> & D.F64, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match r:
+    case (a1, +pivot):
+      gj_with_pivot(pivot_bad(spd, pivot), n_nat, n, c, pivot, a1, b, piv, rows, cols)
+
+def gj_after_swap(spd: Bool, +n_nat: Nat, +n: U32, +step: U32, +row: U32, +col: U32, ab: Array<D.F64> & Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match ab:
+    case (a1, b1):
+      rows1 = Array.set(U32, rows, step, row)
+      cols1 = Array.set(U32, cols, step, col)
+      gj_read_pivot(spd, n_nat, n, col, Array.get(D.F64, a1, U32.add(U32.mul(col, n), col)), b1, piv, rows1, cols1)
+
+def gj_inc_piv(spd: Bool, +n_nat: Nat, +n: U32, +step: U32, +row: U32, +col: U32, a: Array<D.F64>, b: Array<D.F64>, r: Array<U32> & U32, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match r:
+    case (piv1, pc):
+      piv2 = Array.set(U32, piv1, col, U32.add(pc, 1))
+      gj_after_swap(spd, n_nat, n, step, row, col, swap_rows_if(U32.is_ne(row, col), n_nat, n, row, col, a, b), piv2, rows, cols)
+
+def gj_use_piv(ok: Bool, spd: Bool, +n_nat: Nat, +n: U32, +step: U32, +row: U32, +col: U32, a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match ok:
+    case False{}:
+      GJ{a, b, piv, rows, cols, True{}}
+    case True{}:
+      gj_inc_piv(spd, n_nat, n, step, row, col, a, b, Array.get(U32, piv, col), rows, cols)
+
+def gj_got_piv(spd: Bool, +n_nat: Nat, +n: U32, +step: U32, res: Array<D.F64> & (Array<U32> & Piv), b: Array<D.F64>, rows: Array<U32>, cols: Array<U32>) -> GJ:
+  match res:
+    case (a1, (piv1, Piv{big, +r, +c, found, bad})):
+      gj_use_piv(Bool.and(found, Bool.not(bad)), spd, n_nat, n, step, r, c, a1, b, piv1, rows, cols)
+
+def gj_step(spd: Bool, +n_nat: Nat, +n: U32, +step: U32, st: GJ) -> GJ:
+  match st:
+    case GJ{a, b, piv, rows, cols, True{}}:
+      GJ{a, b, piv, rows, cols, True{}}
+    case GJ{a, b, piv, rows, cols, False{}}:
+      gj_got_piv(spd, n_nat, n, step, piv_j_loop(n_nat, n_nat, n, 0, a, piv, Piv{zero(), 0, 0, False{}, False{}}), b, rows, cols)
+
+def gj_loop(rem: Nat, +spd: Bool, +n_nat: Nat, +n: U32, +step: U32, st: GJ) -> GJ:
+  match rem:
+    case 0n:
+      st
+    case 1n+q:
+      gj_loop(q, spd, n_nat, n, U32.add(step, 1), gj_step(spd, n_nat, n, step, st))
+
+def swap_col_loop(rem: Nat, +n: U32, +r: U32, +c: U32, +j: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match rem:
+    case 0n:
+      a
+    case 1n+q:
+      +base = U32.mul(j, n)
+      swap_col_loop(q, n, r, c, U32.add(j, 1), swap_f(a, U32.add(base, r), U32.add(base, c)))
+
+def swap_cols_if(diff: Bool, +n_nat: Nat, +n: U32, +r: U32, +c: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match diff:
+    case False{}:
+      a
+    case True{}:
+      swap_col_loop(n_nat, n, r, c, 0, a)
+
+def unscramble_col(+n_nat: Nat, +n: U32, +r: U32, a: Array<D.F64>, rows: Array<U32>, rc: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Array<U32> -> Array<D.F64>) -> Array<D.F64>:
+  match rc:
+    case (cols1, +c):
+      rec(swap_cols_if(U32.is_ne(r, c), n_nat, n, r, c, a), rows, cols1)
+
+def unscramble_row(+n_nat: Nat, +n: U32, +idx: U32, a: Array<D.F64>, cols: Array<U32>, rr: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Array<U32> -> Array<D.F64>) -> Array<D.F64>:
+  match rr:
+    case (rows1, +r):
+      unscramble_col(n_nat, n, r, a, rows1, Array.get(U32, cols, idx), rec)
+
+def unscramble_loop(rem: Nat, +n_nat: Nat, +n: U32, a: Array<D.F64>, rows: Array<U32>, cols: Array<U32>) -> Array<D.F64>:
+  match rem:
+    case 0n:
+      a
+    case 1n++q:
+      +idx = U32.from_nat(q)
+      unscramble_row(n_nat, n, idx, a, cols, Array.get(U32, rows, idx), a1 => r1 => c1 => unscramble_loop(q, n_nat, n, a1, r1, c1))
+
+def finish_checked(ok: Bool, x: List<&2, D.F64>, inv: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
+  match ok:
+    case True{}:
+      Done{Solved{x, inv}}
+    case False{}:
+      Fail{NonFinite{}}
+
+def finish_gj(+n_nat: Nat, +n: U32, st: GJ) -> Result<&2, &2, Err, Solved>:
+  match st:
+    case GJ{a, b, piv, rows, cols, True{}}:
+      Fail{Singular{}}
+    case GJ{a, b, piv, rows, cols, False{}}:
+      a1 = unscramble_loop(n_nat, n_nat, n, a, rows, cols)
+      +x = dump_f(n_nat, b)
+      +inv = dump_f(Nat.mul(n_nat, n_nat), a1)
+      finish_checked(Bool.and(all_finite(x), all_finite(inv)), x, inv)
+
+def solve_nonempty(spd: Bool, +n: Nat, a_list: List<&2, D.F64>, b_list: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
+  +d1 = arr_depth(n)
+  +d2 = arr_depth(Nat.mul(n, n))
+  +nu = U32.from_nat(n)
+  st : GJ = GJ{load_f(d2, a_list), load_f(d1, b_list), Array.new(U32, d1, 0), Array.new(U32, d1, 0), Array.new(U32, d1, 0), False{}}
+  finish_gj(n, nu, gj_loop(n, spd, n, nu, 0, st))
+
+def solve_checked(dim_ok: Bool, fin_ok: Bool, empty: Bool, spd: Bool, +n: Nat, a_list: List<&2, D.F64>, b_list: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
+  match dim_ok fin_ok empty:
+    case False{} _ _:
+      Fail{BadDim{}}
+    case True{} False{} _:
+      Fail{NonFinite{}}
+    case True{} True{} True{}:
+      Done{Solved{[], []}}
+    case True{} True{} False{}:
+      solve_nonempty(spd, n, a_list, b_list)
+
+def solve_with(spd: Bool, +n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
+  +dim_ok = fits(n) && Nat.is_eq(List.length(&2, D.F64, a_list), Nat.mul(n, n)) && Nat.is_eq(List.length(&2, D.F64, b_list), n)
+  +fin_ok = Bool.and(all_finite(a_list), all_finite(b_list))
+  solve_checked(dim_ok, fin_ok, Nat.is_eq(n, 0n), spd, n, a_list, b_list)
+
+# General full-pivot Gauss-Jordan (|pivot| >= 1e-34).
+def solve(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
+  solve_with(False{}, n, a_list, b_list)
+
+# Symmetric positive-semidefinite Gauss-Jordan (pivot >= 1e-34), matching
+# Numerical Recipes gaussj and Spectra2.Linear.solve.
+def solve_spd(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
+  solve_with(True{}, n, a_list, b_list)
+
+# ---- Parallel weighted normal equations ----
+#
+# Each entry A[j, k] (k <= j) and b[j] accumulates in exact point order
+# i = 0..m-1:
+#   wt = col_j[i] * w[i]
+#   A[j, k] += wt * col_k[i]
+#   b[j]    += y[i] * wt
+# Every entry is independent, so they are packed into balanced binary
+# trees and evaluated in parallel across all cores.
+
+def dot_a(cj: List<&2, D.F64>, ck: List<&2, D.F64>, w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
+  match cj ck w:
+    case Con{xj, tj} Con{xk, tk} Con{wi, tw}:
+      dot_a(tj, tk, tw, D.add(acc, D.mul(D.mul(xj, wi), xk)))
+    case _ _ _:
+      acc
+
+def dot_y(cj: List<&2, D.F64>, y: List<&2, D.F64>, w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
+  match cj y w:
+    case Con{xj, tj} Con{yi, ty} Con{wi, tw}:
+      dot_y(tj, ty, tw, D.add(acc, D.mul(yi, D.mul(xj, wi))))
+    case _ _ _:
+      acc
+
+type AJob is Data:
+  AJob{j: U32, k: U32, cj: List<&2, D.F64>, ck: List<&2, D.F64>}
+
+type AVal is Data:
+  AVal{j: U32, k: U32, v: D.F64}
+
+type ATree is Data:
+  JEmpty{}
+  JLeaf{job: AJob}
+  JNode{l: ATree, r: ATree}
+
+type BTree is Data:
+  CEmpty{}
+  CLeaf{col: List<&2, D.F64>}
+  CNode{l: BTree, r: BTree}
+
+def apair(xs: List<&2, ATree>) -> List<&2, ATree>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{a, Nil{}}:
+      [a]
+    case Con{a, Con{b, t}}:
+      JNode{a, b} <> apair(t)
+
+def apack(fuel: Nat, xs: List<&2, ATree>) -> ATree:
+  match fuel xs:
+    case _ Nil{}:
+      JEmpty{}
+    case _ Con{t, Nil{}}:
+      t
+    case 0n Con{t, _}:
+      t
+    case 1n+p xs0:
+      apack(p, apair(xs0))
+
+def bpair(xs: List<&2, BTree>) -> List<&2, BTree>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{a, Nil{}}:
+      [a]
+    case Con{a, Con{b, t}}:
+      CNode{a, b} <> bpair(t)
+
+def bpack(fuel: Nat, xs: List<&2, BTree>) -> BTree:
+  match fuel xs:
+    case _ Nil{}:
+      CEmpty{}
+    case _ Con{t, Nil{}}:
+      t
+    case 0n Con{t, _}:
+      t
+    case 1n+p xs0:
+      bpack(p, bpair(xs0))
+
+def make_row_jobs(ks: List<&2, List<&2, D.F64>>, +j: U32, +k: U32, +cj: List<&2, D.F64>, acc: List<&2, ATree>) -> List<&2, ATree>:
+  match ks:
+    case Nil{}:
+      acc
+    case Con{ck, t}:
+      make_row_jobs(t, j, U32.add(k, 1), cj, JLeaf{AJob{j, k, cj, ck}} <> acc)
+
+def make_a_jobs(cols: List<&2, List<&2, D.F64>>, +j: U32, seen: List<&2, List<&2, D.F64>>, acc: List<&2, ATree>) -> List<&2, ATree>:
+  match cols:
+    case Nil{}:
+      acc
+    case Con{+cj, t}:
+      +seen1 = List.append(&2, List<&2, D.F64>, seen, [cj])
+      make_a_jobs(t, U32.add(j, 1), seen1, make_row_jobs(seen1, j, 0, cj, acc))
+
+def make_b_leaves(cols: List<&2, List<&2, D.F64>>) -> List<&2, BTree>:
+  match cols:
+    case Nil{}:
+      []
+    case Con{c, t}:
+      CLeaf{c} <> make_b_leaves(t)
+
+def eval_a(t: ATree, +w: List<&2, D.F64>) -> List<&2, AVal>:
+  match t:
+    case JEmpty{}:
+      []
+    case JLeaf{AJob{j, k, cj, ck}}:
+      [AVal{j, k, dot_a(cj, ck, w, zero())}]
+    case JNode{l, r}:
+      a b = eval_a(l, w) eval_a(r, w)
+      List.append(&2, AVal, a, b)
+
+def eval_b(t: BTree, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> List<&2, D.F64>:
+  match t:
+    case CEmpty{}:
+      []
+    case CLeaf{c}:
+      [dot_y(c, y, w, zero())]
+    case CNode{l, r}:
+      a b = eval_b(l, y, w) eval_b(r, y, w)
+      List.append(&2, D.F64, a, b)
+
+def fill_sym(vs: List<&2, AVal>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match vs:
+    case Nil{}:
+      a
+    case Con{AVal{+j, +k, +v}, t}:
+      a1 = Array.set(D.F64, a, U32.add(U32.mul(j, nu), k), v)
+      a2 = Array.set(D.F64, a1, U32.add(U32.mul(k, nu), j), v)
+      fill_sym(t, nu, a2)
+
+# Only after dimension and value checks. Bounded fits validate once,
+# not once per active set; solve_spd checks their generated A and b.
+def normal_kernel(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+  +n = List.length(&2, List<&2, D.F64>, cols)
+  +nn = Nat.mul(n, n)
+  +nu = U32.from_nat(n)
+  at = apack(24n, make_a_jobs(cols, 0, [], []))
+  bt = bpack(24n, make_b_leaves(cols))
+  av bv = eval_a(at, w) eval_b(bt, y, w)
+  mat = fill_sym(av, nu, Array.new(D.F64, arr_depth(nn), zero()))
+  Normal{dump_f(nn, mat), bv}
+
+def normal_result(ne: Normal) -> Result<&2, &2, Err, Normal>:
+  match ne:
+    case Normal{+a, +b}:
+      Bool.pick(Result<&2, &2, Err, Normal>, all_finite(a) && all_finite(b), Done{Normal{a, b}}, Fail{NonFinite{}})
+
+def normal_checked(dim: Bool, ok: Bool, cols: List<&2, List<&2, D.F64>>, y: List<&2, D.F64>, w: List<&2, D.F64>) -> Result<&2, &2, Err, Normal>:
+  match dim ok:
+    case False{} _:
+      Fail{BadDim{}}
+    case True{} False{}:
+      Fail{BadInput{}}
+    case True{} True{}:
+      normal_result(normal_kernel(cols, y, w))
+
+def normal_equations(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Result<&2, &2, Err, Normal>:
+  normal_checked(design_fits(cols, List.length(&2, D.F64, y), w), valid_data(cols, y, w), cols, y, w)
+
+# ---- Bounded active-set linear least squares ----
+
+def sub_scaled(y: List<&2, D.F64>, c: List<&2, D.F64>, +q: D.F64) -> List<&2, D.F64>:
+  match y c:
+    case Con{yi, ty} Con{ci, tc}:
+      D.sub(yi, D.mul(q, ci)) <> sub_scaled(ty, tc, q)
+    case _ _:
+      []
+
+def add_scaled(y: List<&2, D.F64>, c: List<&2, D.F64>, +q: D.F64) -> List<&2, D.F64>:
+  match y c:
+    case Con{yi, ty} Con{ci, tc}:
+      D.add(yi, D.mul(q, ci)) <> add_scaled(ty, tc, q)
+    case _ _:
+      []
+
+def subtract_frozen(ps: List<&2, Param>, cols: List<&2, List<&2, D.F64>>, act: List<&2, Bool>, target: List<&2, D.F64>) -> List<&2, D.F64>:
+  match ps cols act:
+    case Con{Param{q, _}, tp} Con{c, tc} Con{False{}, ta}:
+      subtract_frozen(tp, tc, ta, sub_scaled(target, c, q))
+    case Con{_, tp} Con{_, tc} Con{True{}, ta}:
+      subtract_frozen(tp, tc, ta, target)
+    case _ _ _:
+      target
+
+def select_active(cols: List<&2, List<&2, D.F64>>, act: List<&2, Bool>) -> List<&2, List<&2, D.F64>>:
+  match cols act:
+    case Con{c, tc} Con{True{}, ta}:
+      c <> select_active(tc, ta)
+    case Con{_, tc} Con{False{}, ta}:
+      select_active(tc, ta)
+    case _ _:
+      []
+
+def scatter_vals(ps: List<&2, Param>, act: List<&2, Bool>, qs: List<&2, D.F64>) -> List<&2, D.F64>:
+  match ps act:
+    case Con{Param{v, _}, tp} Con{False{}, ta}:
+      v <> scatter_vals(tp, ta, qs)
+    case Con{_, tp} Con{True{}, ta}:
+      match qs:
+        case Con{x, tq}:
+          x <> scatter_vals(tp, ta, tq)
+        case Nil{}:
+          []
+    case _ _:
+      []
+
+def clamp_all(ps: List<&2, Param>, xs: List<&2, D.F64>) -> List<&2, Param>:
+  match ps xs:
+    case Con{Param{+v, +bd}, tp} Con{x, tx}:
+      Param{clamp_param(Param{v, bd}, x), bd} <> clamp_all(tp, tx)
+    case _ _:
+      []
+
+def check_violated(xs: List<&2, D.F64>, ps: List<&2, Param>) -> List<&2, Bool>:
+  match xs ps:
+    case Con{x, tx} Con{Param{v, _}, tp}:
+      Bool.not(D.eq(x, v)) <> check_violated(tx, tp)
+    case _ _:
+      []
+
+def any_true(bs: List<&2, Bool>) -> Bool:
+  match bs:
+    case Nil{}:
+      False{}
+    case Con{True{}, _}:
+      True{}
+    case Con{False{}, t}:
+      any_true(t)
+
+def update_active(act: List<&2, Bool>, viol: List<&2, Bool>) -> List<&2, Bool>:
+  match act viol:
+    case Con{a, ta} Con{v, tv}:
+      Bool.and(a, Bool.not(v)) <> update_active(ta, tv)
+    case _ _:
+      []
+
+def zeros(m: Nat) -> List<&2, D.F64>:
+  match m:
+    case 0n:
+      []
+    case 1n+p:
+      zero() <> zeros(p)
+
+def predict_go(vals: List<&2, D.F64>, cols: List<&2, List<&2, D.F64>>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
+  match vals cols:
+    case Con{x, tv} Con{c, tc}:
+      predict_go(tv, tc, add_scaled(acc, c, x))
+    case _ _:
+      acc
+
+def diag_go(rem: Nat, +n: U32, +i: U32, a: Array<D.F64>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
+  match rem:
+    case 0n:
+      List.reverse(&2, D.F64, acc)
+    case 1n+p:
+      dump_f_step(Array.get(D.F64, a, U32.add(U32.mul(i, n), i)), a1 => acc1 => diag_go(p, n, U32.add(i, 1), a1, acc1), acc)
+
+def diag(+n: Nat, inv: List<&2, D.F64>) -> List<&2, D.F64>:
+  diag_go(n, U32.from_nat(n), 0, load_f(arr_depth(Nat.mul(n, n)), inv), [])
+
+def scatter_var(act: List<&2, Bool>, vs: List<&2, D.F64>) -> List<&2, D.F64>:
+  match act:
+    case Nil{}:
+      []
+    case Con{False{}, ta}:
+      zero() <> scatter_var(ta, vs)
+    case Con{True{}, ta}:
+      match vs:
+        case Con{v, tv}:
+          v <> scatter_var(ta, tv)
+        case Nil{}:
+          []
+
+def norm_params(ps: List<&2, Param>) -> List<&2, Param>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{p, t}:
+      normal_param(p) <> norm_params(t)
+
+def init_active(ps: List<&2, Param>) -> List<&2, Bool>:
+  match ps:
+    case Nil{}:
+      []
+    case Con{p, t}:
+      is_movable(p) <> init_active(t)
+
+def bounded_branch(again: Bool, +cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +act: List<&2, Bool>, +vals: List<&2, D.F64>, +next_ps: List<&2, Param>, +next_act: List<&2, Bool>, +nf: Nat, inv: List<&2, D.F64>, rec: List<&2, Param> -> List<&2, Bool> -> Result<&2, &2, Err, Bounded>) -> Result<&2, &2, Err, Bounded>:
+  match again:
+    case True{}:
+      rec(next_ps, next_act)
+    case False{}:
+      +pred = predict_go(vals, cols, zeros(List.length(&2, D.F64, y)))
+      vars = scatter_var(act, diag(nf, inv))
+      Bool.pick(Result<&2, &2, Err, Bounded>, all_finite(pred), Done{Bounded{vals, pred, vars}}, Fail{NonFinite{}})
+
+def bounded_after_solve(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +ps: List<&2, Param>, +act: List<&2, Bool>, +nf: Nat, res: Result<&2, &2, Err, Solved>, rec: List<&2, Param> -> List<&2, Bool> -> Result<&2, &2, Err, Bounded>) -> Result<&2, &2, Err, Bounded>:
+  match res:
+    case Fail{e}:
+      Fail{e}
+    case Done{Solved{q, inv}}:
+      +vals = scatter_vals(ps, act, q)
+      +next_ps = clamp_all(ps, vals)
+      +viol = check_violated(vals, next_ps)
+      +next_act = update_active(act, viol)
+      bounded_branch(any_true(viol), cols, y, w, act, vals, next_ps, next_act, nf, inv, rec)
+
+def bounded_after_ne(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +ps: List<&2, Param>, +act: List<&2, Bool>, +nf: Nat, ne: Normal, rec: List<&2, Param> -> List<&2, Bool> -> Result<&2, &2, Err, Bounded>) -> Result<&2, &2, Err, Bounded>:
+  match ne:
+    case Normal{a, b}:
+      bounded_after_solve(cols, y, w, ps, act, nf, solve_spd(nf, a, b), rec)
+
+def bounded_go(fuel: Nat, +cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +ps: List<&2, Param>, +act: List<&2, Bool>) -> Result<&2, &2, Err, Bounded>:
+  match fuel:
+    case 0n:
+      Fail{Singular{}}
+    case 1n+p:
+      +free_cols = select_active(cols, act)
+      +nf = List.length(&2, List<&2, D.F64>, free_cols)
+      +target = subtract_frozen(ps, cols, act, y)
+      bounded_after_ne(cols, y, w, ps, act, nf, normal_kernel(free_cols, target, w), nps => nact => bounded_go(p, cols, y, w, nps, nact))
+
+def bounded_checked(dim_ok: Bool, val_ok: Bool, +cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +ps: List<&2, Param>) -> Result<&2, &2, Err, Bounded>:
+  match dim_ok val_ok:
+    case False{} _:
+      Fail{BadDim{}}
+    case True{} False{}:
+      Fail{BadInput{}}
+    case True{} True{}:
+      +nps = norm_params(ps)
+      +act = init_active(nps)
+      bounded_go(Nat.add(1n, List.length(&2, Param, nps)), cols, y, w, nps, act)
+
+def bounded_linear(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +ps: List<&2, Param>) -> Result<&2, &2, Err, Bounded>:
+  +m = List.length(&2, D.F64, y)
+  +nc = List.length(&2, List<&2, D.F64>, cols)
+  +np = List.length(&2, Param, ps)
+  +dim_ok = Nat.is_eq(nc, np) && design_fits(cols, m, w)
+  +val_ok = Nat.is_gt(m, 0n) && valid_data(cols, y, w) && all_params_finite(ps)
+  bounded_checked(dim_ok, val_ok, cols, y, w, ps)

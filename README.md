@@ -228,6 +228,41 @@ not F32. This fixed-size specialization follows Eigen's complex algorithms:
   plus structural transpose/permutation laws. It does not prove an
   error bound. This check needs no Eigen headers or external solver.
 
+## Single-precision binary32 conversions and arithmetic
+
+`Float32.bend`: `to_bits(x)` rounds a binary64 to IEEE-754 binary32 bits
+(round-to-nearest-even, subnormals, overflow, signed zero and quieted NaN
+payloads matching x86-64 `cvtsd2ss`), `of_bits(w)` widens back to exact
+binary64, `round(x) = of_bits(to_bits(x))`, and `add`/`sub`/`mul`/`div`
+compute `(double)((float)a op (float)b)` without double rounding. The
+`float32` check compares 200,000 random and boundary operations bit for bit
+against hardware SSE (`addss`/`subss`/`mulss`/`divss`/`cvtsd2ss`/`cvtss2sd`).
+
+## Dense binary64 linear algebra
+
+`Linear.bend`:
+
+* `solve(n, a, b)` and `solve_spd(n, a, b)` solve `A x = b` and compute
+  `A⁻¹` by full-pivot Gauss-Jordan elimination on linear `Base.Array`
+  storage (no `@unsafe`), rejecting pivots with `|pivot| < 1e-34` (or
+  `pivot < 1e-34` for `solve_spd`, matching Numerical Recipes `gaussj`).
+* `normal_equations(cols, y, w)` builds `(Xᵀ W X, Xᵀ W y)` accumulating
+  each entry in exact point order `i = 0..m-1` while evaluating all
+  independent lower-triangle and right-hand-side entries in parallel
+  balanced binary trees. Returns a `Result`: mismatched lengths are
+  errors, not truncated dot products. The packed matrix limit for all
+  three entry points above and the bounded fit below is 4096 columns
+  (2²⁴ entries); this is not a limit on the number of sample points.
+* `bounded_linear(cols, y, w, params)` solves active-set bounded weighted
+  linear least squares (`Fixed`, `Free`, `Limited`), returning coefficients,
+  the fitted curve and the inverse normal matrix's diagonal (zero for
+  each fixed or clamped coefficient). A violating column is frozen
+  for the remaining passes, as in Spectra2; this is not a general
+  box-constrained optimizer. Rejects nonfinite data, bounds and results.
+* The `linear` check verifies structural laws under BendTT `--verdict`
+  and runs 15 numerical checks, including coefficient variances and an
+  order-sensitive cancellation case. It does not prove numerical parity.
+
 ## License
 
 The four modules `Complex3`, `Schur3`, `Eigen3`, `QR3` use the
