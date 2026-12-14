@@ -129,6 +129,15 @@ rounded once at the precision, a tie to the even digit, as glibc's
 quirk is kept: `%#g` of a number that rounds up from `%f`'s range into
 `%e`'s keeps `%f`'s fraction digits (`%#g` of 999999.5 is `1.e+06`).
 
+`Sse.bend` is binary64 arithmetic as x86-64's SSE2 instructions do it,
+NaNs included: F64 answers its canonical NaN, x86 keeps a NaN operand's
+bits (the destination's when both are NaN) and makes inf - inf and its
+kin the negative "indefinite" NaN, which glibc prints `-nan`. A port of a
+C program whose NaNs are printed or compared bit for bit uses
+`Sse.add(d, s)` with d the operand GCC put in the destination register
+(200,000 operations against inline `addsd`/`subsd`/`mulsd`/`divsd`, 0
+differences).
+
 **Parallelism.** Each function is a scalar function of one number: it has
 no work of its own to split (its steps depend each on the last, as in C).
 A caller runs as many of them at once as it has arguments.

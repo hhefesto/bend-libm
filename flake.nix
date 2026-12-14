@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "Sse" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -158,6 +158,13 @@
           head -1 p1.log
           tail -qn1 p*.log
           [ $fail = 0 ] || { grep -h MISMATCH p*.log | head -20; exit 1; }
+        '';
+
+        # Sse.add/sub/mul/div against the machine's addsd, subsd, mulsd
+        # and divsd (inline assembly), NaN payloads and signs included
+        sse = inSource "sse" [ pkgs.clang ] ''
+          (cd test && bend SseTest.bend -o ../s)
+          ./s 200000 4242
         '';
       };
     };
