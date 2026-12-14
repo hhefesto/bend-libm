@@ -109,6 +109,26 @@ number out exactly on big naturals (bend-json's `Double.bend`), so it needs
 time grows with the text's length (a 17-digit text is quick; the 770 digits
 of a subnormal's exact value take a few milliseconds).
 
+`Dec.strtod(cs)` reads a number at the **start** of a text, as C's
+`strtod` does with its end pointer: leading white space, a sign, then the
+longest decimal number, C99 hexadecimal number (`0x1.8p3`, rounded to
+nearest), `inf`, `infinity`, `nan` or `nan(chars)` (the payload glibc
+sets: the low 51 bits of the chars when `strtoull(chars, 0)` reads them
+whole). It answers `Got{x, n}`, the number and the count of character
+codes taken (0, and +0, when there is no number). `Dec.atof(cs)` is the
+number. `Dec.atoi(cs)` is glibc's `atoi`, `(int) strtol(cs, NULL, 10)`, as
+the bits of a 32-bit int (strtol holds at `LONG_MAX` and `LONG_MIN`; the
+int keeps their low 32 bits). A C string ends at its NUL: cut a NUL and
+what follows before calling them.
+
+`Fmt.bend` writes a double as `printf`'s `%e`, `%f` and `%g` (and `%E`,
+`%F`, `%G`) do, with the flags `- + space # 0`, a width and a precision:
+`Fmt.format(Fmt.spec("%9.6g"), x)`. The digits are the exact value's,
+rounded once at the precision, a tie to the even digit, as glibc's
+`__printf_fp`; `inf`, `nan` and `-nan` as glibc writes them. One glibc
+quirk is kept: `%#g` of a number that rounds up from `%f`'s range into
+`%e`'s keeps `%f`'s fraction digits (`%#g` of 999999.5 is `1.e+06`).
+
 **Parallelism.** Each function is a scalar function of one number: it has
 no work of its own to split (its steps depend each on the last, as in C).
 A caller runs as many of them at once as it has arguments.
@@ -137,6 +157,20 @@ its nixpkgs' glibc (2.42):
   Nine mutants of `Dec.bend` (ties away from zero, a lost sticky bit, the
   subnormal and overflow bounds, too few guard bits, a second point, no
   digit) are each caught.
+- **prefix**: `test/PrefixTest.bend` against the machine's `strtod` and
+  `atoi` (`test/prefix.c`): 110 fixed texts, then eight seeds' 20,000
+  drawn ones: white space, signs, decimal and hexadecimal numbers cut
+  short anywhere, `inf`/`nan` words, `nan(...)` payloads (hex, octal,
+  decimal, past 2^64, not numbers, unclosed) and a junk tail. The number's
+  bits, the count of codes taken and atoi's int must all agree (320,000
+  texts by hand, 0 differences).
+- **fmt**: `test/FmtTest.bend` against the machine's `snprintf`
+  (`test/snprintf.c`): 26 directives on 46 values (zeros, ties, carries,
+  the edges of `%g`'s styles, infinities and NaNs of both signs, the
+  formats Spectra's writers use), then eight seeds' 20,000 drawn
+  directive and double pairs (any bit pattern, odd numbers over powers of
+  two whose last digit is a 5, decimal texts, powers of ten and their
+  neighbours), compared text for text (400,000 by hand, 0 differences).
 
 By hand:
 

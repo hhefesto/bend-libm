@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -125,6 +125,39 @@
           head -1 d1.log
           tail -qn1 d*.log
           [ $fail = 0 ] || { grep -h MISMATCH d*.log | head -20; exit 1; }
+        '';
+
+        # Fmt.format against the machine's snprintf, text for text: the
+        # fixed cases, then eight seeds' draws side by side
+        fmt = inSource "fmt" [ pkgs.clang ] ''
+          (cd test && bend FmtTest.bend -o ../f)
+          export GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA LC_ALL=C
+          pids=""
+          for s in 1 2 3 4 5 6 7 8; do
+            ./f 20000 $((s * 104729)) > f$s.log 2>&1 &
+            pids="$pids $!"
+          done
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          head -1 f1.log
+          tail -qn1 f*.log
+          [ $fail = 0 ] || { grep -h MISMATCH f*.log | head -20; exit 1; }
+        '';
+
+        # Dec.strtod and Dec.atoi against the machine's strtod and atoi on
+        # texts' prefixes: the bits, the codes taken and the int
+        prefix = inSource "prefix" [ pkgs.clang ] ''
+          (cd test && bend PrefixTest.bend -o ../p)
+          pids=""
+          for s in 1 2 3 4 5 6 7 8; do
+            ./p 20000 $((s * 15485863)) > p$s.log 2>&1 &
+            pids="$pids $!"
+          done
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          head -1 p1.log
+          tail -qn1 p*.log
+          [ $fail = 0 ] || { grep -h MISMATCH p*.log | head -20; exit 1; }
         '';
       };
     };
