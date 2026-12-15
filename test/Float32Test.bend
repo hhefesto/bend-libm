@@ -145,6 +145,46 @@ def run_fixed(xs: List<&2, D.F64>, +fails: Nat) -> IO(Nat):
         f2 : Nat <- report(5, a, D.zero(False{}), op(5, a, D.zero(False{})), ref5, f1)
         run_fixed(t, f2)
 
+# F.native: the F32 made from bits w has the bits w (NaNs: a NaN). count
+# draws of any bits, then every exponent with drawn fractions
+def native.ok(+w: U32) -> Bool:
+  +x = F.native(w)
+  +nan = U32.is_eq(U32.and(U32.shrn(w, 23n), 255), 255) && U32.is_ne(U32.and(w, 8388607), 0)
+  Bool.pick(Bool, nan, F32.is_ne(x, x), U32.is_eq(F32.bits(x), w))
+
+def native.tell(ok: Bool, +w: U32, +fails: Nat) -> IO(Nat):
+  match ok:
+    case True{}:
+      IO.pure(Nat, fails)
+    case False{}:
+      do IO<Nat>:
+        Bool.pick(IO(Unit), Nat.is_lt(fails, 40n), IO.print("MISMATCH native " ++ U32.show(w) ++ " gave " ++ U32.show(F32.bits(F.native(w)))), IO.pure(Unit, Unit{}))
+        return Nat.add(fails, 1n)
+
+def native.one(+w: U32, +fails: Nat) -> IO(Nat):
+  native.tell(native.ok(w), w, fails)
+
+def native.run(n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
+  match n:
+    case 0n:
+      IO.pure(Nat, fails)
+    case 1n+p:
+      +s1 = next(s)
+      +e = U32.mod(U32.shrn(s1, 3n), 256)
+      +w = Bool.pick(U32, U32.is_eq(U32.and(s1, 1), 0), s1, U32.or(U32.and(s1, 2155872255), U32.shln(e, 23n)))
+      do IO<Nat>:
+        r : Nat <- native.one(w, fails)
+        native.run(p, s1, r)
+
+def native.edges(ws: List<&2, U32>, +fails: Nat) -> IO(Nat):
+  match ws:
+    case Nil{}:
+      IO.pure(Nat, fails)
+    case Con{+w, t}:
+      do IO<Nat>:
+        r : Nat <- native.one(w, fails)
+        native.edges(t, r)
+
 def args2(xs: List<String>) -> List<&2, String>:
   match xs:
     case Nil{}:
@@ -163,4 +203,7 @@ def main() -> IO(Unit):
     +f0 : Nat <- run_fixed(fixed_cases(), 0n)
     +fails : Nat <- run(count, Maybe.default(&2, U32, U32.read(arg(a, 2n)), 1), f0)
     IO.print("float32: " ++ Nat.show(count) ++ " operations + fixed boundaries, " ++ Nat.show(fails) ++ " mismatches")
-    Bool.pick(IO(Unit), Nat.is_eq(fails, 0n), IO.pure(Unit, Unit{}), IO.exit(1))
+    +n0 : Nat <- native.edges([0, 2147483648, 1, 2147483649, 8388607, 8388608, 2139095039, 2139095040, 4286578688, 2139095041, 1065353216, 3212836864, 1, 2], 0n)
+    +nf : Nat <- native.run(count, Maybe.default(&2, U32, U32.read(arg(a, 2n)), 1), n0)
+    IO.print("native: " ++ Nat.show(count) ++ " bit patterns + 14 edges, " ++ Nat.show(nf) ++ " mismatches")
+    Bool.pick(IO(Unit), Nat.is_eq(Nat.add(fails, nf), 0n), IO.pure(Unit, Unit{}), IO.exit(1))

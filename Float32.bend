@@ -147,6 +147,27 @@ def of_bits(+w: U32) -> D.F64:
 def round(+x: D.F64) -> D.F64:
   of_bits(to_bits(x))
 
+# Bend's own F32 with the binary32 bits w (an F32 can be read as bits,
+# F32.bits, but not made from them): (2^23 + f) 2^(e - 150), f 2^-149 for
+# e = 0; each a power of two times a whole number below 2^24, so exact.
+# A NaN comes back as a NaN, not with w's payload.
+def native.mag(+e: U32, +f: U32) -> F32:
+  Bool.pick(F32, U32.is_eq(e, 0), (U32.to_f32(f) * F32.pow(2.0, F32.neg(149.0)) : F32), (U32.to_f32(U32.add(f, 8388608)) * F32.pow(2.0, (U32.to_f32(e) - 150.0 : F32)) : F32))
+
+def native.nan(nan: Bool, +m: F32) -> F32:
+  Bool.pick(F32, nan, (0.0 / 0.0 : F32), m)
+
+def native(+w: U32) -> F32:
+  +e = U32.and(U32.shrn(w, 23n), 255)
+  +f = U32.and(w, 8388607)
+  +m = native.nan(U32.is_eq(e, 255) && U32.is_ne(f, 0), Bool.pick(F32, U32.is_eq(e, 255), (1.0 / 0.0 : F32), native.mag(e, f)))
+  Bool.pick(F32, U32.is_eq(U32.and(w, 2147483648), 0), m, F32.neg(m))
+
+# a binary64 rounded to Bend's own F32 (cvtsd2ss), for drawing or
+# anything else F32 is enough for
+def to_f32(+x: D.F64) -> F32:
+  native(to_bits(x))
+
 def add(+a: D.F64, +b: D.F64) -> D.F64:
   round(S.add(round(a), round(b)))
 

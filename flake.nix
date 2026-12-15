@@ -149,7 +149,8 @@
           [ $fail = 0 ] || { grep -h MISMATCH f*.log | head -20; exit 1; }
         '';
 
-        # Show.show, Show.aeson and Show.gfloat (0, 2, 5 decimals) against an
+        # Show.show, Show.aeson, Show.gfloat (0, 2, 5 decimals), Show.ffloat
+        # (0, 1, 2, 6) and Show.efloat (0, 1, 5) against an
         # independent Haskell show in C
         # (test/hshow.c, on glibc's exact printf and strtod): the fixed
         # cases, then four seeds' draws side by side

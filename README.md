@@ -135,14 +135,19 @@ for 1e23, `-0.0`, `NaN`, `Infinity`) and `Show.aeson(x)` is aeson's
 `encode (toJSON x)` (`null` for a NaN or an infinity, `1500` for a whole
 number, `0.15`, `1.5e-2`); `Show.gfloat(d, x)` is `showGFloat (Just d) x ""`
 (`0.43280`, `1.00000e-2`, `1.23457e7` at five; GHC's `roundTo` rounds
-the shortest digits half to even, so 0.125 at two is `0.12`). All are
+the shortest digits half to even, so 0.125 at two is `0.12`);
+`Show.ffloat(d, x)` and `Show.efloat(d, x)` are `showFFloat (Just d)`
+and `showEFloat (Just d)` (Haskell's `printf "%.<d>f"` and `"%.<d>e"`:
+`0.005000` at six, `-0.00`, `1.25e6`). All are
 built on `Show.digits(x)`, GHC's
 `floatToDigits`: Burger and Dybvig's fewest digits strictly inside x's
 rounding interval, the nearest of them, the larger on an exact tie,
 subnormals included. Checked against an independent oracle in C on
 glibc's exact `printf` and `strtod` (test/hshow.c; 60,000 drawn doubles
 and the edge cases, 0 differences; `gfloat` at 0, 2 and 5 decimals on
-the same draws and 72 edge and tie cases, 0 differences).
+the same draws and 72 edge and tie cases, 0 differences; `ffloat` at 0,
+1, 2 and 6 and `efloat` at 0, 1 and 5 decimals on the same draws and 90
+fixed cases, 0 differences, two planted mutants caught).
 
 `Sse.bend` is binary64 arithmetic as x86-64's SSE2 instructions do it,
 NaNs included: F64 answers its canonical NaN, x86 keeps a NaN operand's
@@ -252,6 +257,12 @@ binary64, `round(x) = of_bits(to_bits(x))`, and `add`/`sub`/`mul`/`div`
 compute `(double)((float)a op (float)b)` without double rounding. The
 `float32` check compares 200,000 random and boundary operations bit for bit
 against hardware SSE (`addss`/`subss`/`mulss`/`divss`/`cvtsd2ss`/`cvtss2sd`).
+`native(w)` is Bend's own `F32` with the bits `w` (Bend can read an F32's
+bits but not make one from them; a NaN comes back as a NaN, not with w's
+payload) and `to_f32(x)` is a binary64 rounded to it, for drawing or
+anything else F32 is enough for: checked on 200,000 drawn bit patterns
+and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
+0 differences.
 
 ## Dense binary64 linear algebra
 

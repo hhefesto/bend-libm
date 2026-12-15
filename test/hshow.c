@@ -157,7 +157,69 @@ static void gfloat(char* o, int dec, const char* ds, int e) {
   }
 }
 
+// showEFloat (Just dec) x "" (formatRealFloatAlt FFExponent): no point
+// at all for dec <= 0, at least one decimal otherwise; zero is "0e0" or
+// "0.0...e0"
+static void efloat(char* o, int dec, const char* ds, int e, int zero) {
+  int d[400];
+  if (zero) {
+    if (dec <= 0) { strcpy(o, "0e0"); return; }
+    *o++ = '0'; *o++ = '.';
+    for (int i = 0; i < dec; i++) *o++ = '0';
+    strcpy(o, "e0");
+  } else if (dec <= 0) {
+    int c = round_to(1, ds, d);
+    sprintf(o, "%de%d", d[0], e - 1 + c);
+  } else {
+    int c = round_to(dec + 1, ds, d);
+    *o++ = '0' + d[0];
+    *o++ = '.';
+    for (int i = 1; i <= dec; i++) *o++ = '0' + d[i];
+    sprintf(o, "e%d", e - 1 + c);
+  }
+}
+
+// showFFloat (Just dec) x "" (formatRealFloatAlt FFFixed): for e >= 0
+// gfloat's fixed text; below, the digits after -e zeros, rounded to dec
+static void ffloat(char* o, int dec, const char* ds, int e) {
+  if (dec < 0) dec = 0;
+  if (e >= 0) {
+    int d[400];
+    int c = round_to(dec + e, ds, d);
+    int n = dec + e + c, split = e + c;
+    if (split == 0) *o++ = '0';
+    for (int i = 0; i < split; i++) *o++ = '0' + d[i];
+    if (n > split) { *o++ = '.'; for (int i = split; i < n; i++) *o++ = '0' + d[i]; }
+    *o = 0;
+    return;
+  }
+  char zs[800];
+  int k = 0;
+  for (int i = 0; i < -e; i++) zs[k++] = '0';
+  strcpy(zs + k, ds);
+  int d[800], r[800];
+  int c = round_to(dec, zs, d);
+  int n = 0;
+  if (!c) r[n++] = 0;
+  for (int i = 0; i < dec + c; i++) r[n++] = d[i];
+  *o++ = '0' + r[0];
+  if (n > 1) { *o++ = '.'; for (int i = 1; i < n; i++) *o++ = '0' + r[i]; }
+  *o = 0;
+}
+
 static void hshow(char* out, int mode, double x) {
+  if (mode >= 100) {
+    if (isnan(x)) { strcpy(out, "NaN"); return; }
+    char* o = out;
+    if (signbit(x)) *o++ = '-';
+    if (isinf(x)) { strcpy(o, "Infinity"); return; }
+    int dec = mode % 100;
+    char ds[32]; int e = 0;
+    if (x == 0) strcpy(ds, "0"); else shortest(fabs(x), ds, &e);
+    if (mode >= 200) efloat(o, dec, ds, e, x == 0);
+    else ffloat(o, dec, ds, e);
+    return;
+  }
   if (mode >= 2) {
     if (isnan(x)) { strcpy(out, "NaN"); return; }
     char* o = out;

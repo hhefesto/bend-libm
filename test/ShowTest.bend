@@ -70,7 +70,7 @@ def double(+k: U32, +r1: U32, +r2: U32) -> D.F64:
       ten(r1, r2)
 
 def values() -> List<&2, String>:
-  ["0", "-0", "1", "-1", "0.1", "-0.1", "0.5", "5", "10", "0.01", "0.09999999999999999", "9999999", "10000000", "12345678", "1e7", "1e8", "1e21", "1e22", "1e23", "9007199254740992", "9007199254740993", "18014398509481984", "1e300", "1e308", "1.7976931348623157e308", "2.2250738585072014e-308", "2.225073858507201e-308", "4.9406564584124654e-324", "1e-323", "1e-310", "0.30000000000000004", "1388.2130084863541", "0.15", "0.015", "1486.6", "1643", "13300", "1e-10", "1e-34", "123456789012345680000", "8.98846567431158e307", "1.1125369292536007e-308", "0.0001", "0.001", "inf", "-inf", "nan", "-nan", "2", "4", "1024", "0.25", "0.125", "1e15", "1e16", "1e17", "5e-324", "2.5", "100", "1000000", "1.5", "0.135", "0.000125", "9.999995", "9999999.5", "0.0999995", "99999.95", "1.000005", "1.000015", "123456.785", "0.099999", "-9999999.6"]
+  ["0", "-0", "1", "-1", "0.1", "-0.1", "0.5", "5", "10", "0.01", "0.09999999999999999", "9999999", "10000000", "12345678", "1e7", "1e8", "1e21", "1e22", "1e23", "9007199254740992", "9007199254740993", "18014398509481984", "1e300", "1e308", "1.7976931348623157e308", "2.2250738585072014e-308", "2.225073858507201e-308", "4.9406564584124654e-324", "1e-323", "1e-310", "0.30000000000000004", "1388.2130084863541", "0.15", "0.015", "1486.6", "1643", "13300", "1e-10", "1e-34", "123456789012345680000", "8.98846567431158e307", "1.1125369292536007e-308", "0.0001", "0.001", "inf", "-inf", "nan", "-nan", "2", "4", "1024", "0.25", "0.125", "1e15", "1e16", "1e17", "5e-324", "2.5", "100", "1000000", "1.5", "0.135", "0.000125", "9.999995", "9999999.5", "0.0999995", "99999.95", "1.000005", "1.000015", "123456.785", "0.099999", "-9999999.6", "0.005", "0.015", "0.0049999", "0.0995", "0.95", "0.05", "0.5", "1.5", "2.5", "0.45", "9.95e-7", "5e-7", "1.25e6", "1.35e6", "-0.001", "-0.0001", "999.995", "0.0009995"]
 
 # mode 0 is show, 1 aeson's encode, 2 + d showGFloat (Just d)
 def name_n(n: Nat) -> String:
@@ -82,13 +82,17 @@ def name_n(n: Nat) -> String:
     case 2n+d:
       "gfloat " ++ Nat.show(d)
 
+# 100 + d showFFloat (Just d), 200 + d showEFloat (Just d)
+def name(+mode: U32) -> String:
+  Bool.pick(String, U32.is_ge(mode, 200), "efloat " ++ U32.show(U32.sub(mode, 200)), Bool.pick(String, U32.is_ge(mode, 100), "ffloat " ++ U32.show(U32.sub(mode, 100)), name_n(U32.to_nat(mode))))
+
 def report(+mode: U32, +x: D.F64, +mine: String, +theirs: String, +fails: Nat, ok: Bool) -> IO(Nat):
   match ok:
     case True{}:
       IO.pure(Nat, fails)
     case False{}:
       do IO<Nat>:
-        Bool.pick(IO(Unit), Nat.is_lt(fails, 60n), IO.print("MISMATCH " ++ name_n(U32.to_nat(mode)) ++ " " ++ H.bits(x) ++ " bend=[" ++ mine ++ "] oracle=[" ++ theirs ++ "]"), IO.pure(Unit, Unit{}))
+        Bool.pick(IO(Unit), Nat.is_lt(fails, 60n), IO.print("MISMATCH " ++ name(mode) ++ " " ++ H.bits(x) ++ " bend=[" ++ mine ++ "] oracle=[" ++ theirs ++ "]"), IO.pure(Unit, Unit{}))
         return Nat.add(fails, 1n)
 
 def ours_n(n: Nat, +x: D.F64) -> String:
@@ -100,8 +104,18 @@ def ours_n(n: Nat, +x: D.F64) -> String:
     case 2n+d:
       Show.gfloat(d, x)
 
+def ours.if(-A: Data, b: Bool, t: Unit -> A, e: Unit -> A) -> A:
+  match b:
+    case True{}:
+      t(Unit{})
+    case False{}:
+      e(Unit{})
+
+def ours(+mode: U32, +x: D.F64) -> String:
+  ours.if(String, U32.is_ge(mode, 200), u => Show.efloat(U32.to_nat(U32.sub(mode, 200)), x), u => ours.if(String, U32.is_ge(mode, 100), v => Show.ffloat(U32.to_nat(U32.sub(mode, 100)), x), v => ours_n(U32.to_nat(mode), x)))
+
 def one(+mode: U32, +x: D.F64, +fails: Nat) -> IO(Nat):
-  +mine = ours_n(U32.to_nat(mode), x)
+  +mine = ours(mode, x)
   do IO<Nat>:
     +theirs : String <- Machine.hshow(mode, D.word_hi(x), D.word_lo(x))
     report(mode, x, mine, theirs, fails, String.eq(mine, theirs))
@@ -112,7 +126,14 @@ def both(+x: D.F64, +fails: Nat) -> IO(Nat):
     r1 : Nat <- one(1, x, r)
     r2 : Nat <- one(2, x, r1)
     r3 : Nat <- one(4, x, r2)
-    one(7, x, r3)
+    r4 : Nat <- one(7, x, r3)
+    r5 : Nat <- one(100, x, r4)
+    r6 : Nat <- one(101, x, r5)
+    r7 : Nat <- one(102, x, r6)
+    r8 : Nat <- one(106, x, r7)
+    r9 : Nat <- one(200, x, r8)
+    r10 : Nat <- one(201, x, r9)
+    one(205, x, r10)
 
 def fixed(vs: List<&2, String>, +fails: Nat) -> IO(Nat):
   match vs:

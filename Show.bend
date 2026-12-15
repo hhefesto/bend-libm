@@ -23,6 +23,10 @@ import ./Fmt.bend as Fmt
 #   gfloat(d, x)  showGFloat (Just d) x "": d decimals, fixed for
 #               0.1 <= |x| < 10^7, d.ddde<n> otherwise, the shortest
 #               digits rounded half to even (GHC's roundTo)
+#   ffloat(d, x)  showFFloat (Just d) x "": d decimals, always fixed
+#   efloat(d, x)  showEFloat (Just d) x "": always d.ddde<n>
+#               (Haskell's printf "%.<d>g", "%.<d>f" and "%.<d>e" are
+#               these three)
 #
 # The digits are worked out exactly on bend-json's big naturals, as
 # Double.bend's db.digits does for the normal numbers. Subnormals, and the
@@ -218,3 +222,50 @@ def gfloat_of(+dec: Nat, d: Digits) -> String:
 # for 0.135); "-" before a negative number or a negative zero
 def gfloat(+dec: Nat, +x: D.F64) -> String:
   DB.db.if(String, D.is_nan(x), u => "NaN", u => sign(x) ++ DB.db.if(String, D.is_finite(x), v => DB.db.if(String, D.is_zero(x), w => fixed_at(dec, [0n], 0n), w => gfloat_of(dec, digits(x))), v => "Infinity"))
+
+# the first digit, then a point and the rest when there is a rest
+def point_rest(t: List<&2, Nat>) -> String:
+  match t:
+    case Nil{}:
+      ""
+    case Con{d, u}:
+      "." ++ dstr(d <> u)
+
+def first_rest(ds: List<&2, Nat>) -> String:
+  match ds:
+    case Nil{}:
+      "0"
+    case Con{d, t}:
+      Nat.show(d) ++ point_rest(t)
+
+# GHC keeps the carried 1 in front, or puts a 0 there
+def below_r(r: Rounded) -> String:
+  Rounded{+c, +ds} = r
+  first_rest(Bool.pick(List<&2, Nat>, Nat.is_eq(c, 0n), 0n <> ds, ds))
+
+# FFFixed with dec decimals for 0.ds 10^(k - 1000), k below 1000: the
+# digits after 1000 - k zeros, rounded to dec of them
+def fixed_below(+dec: Nat, ds: List<&2, Nat>, +k: Nat) -> String:
+  below_r(round_to(dec, List.append(&2, Nat, zero_digits(Nat.sub(1000n, k)), ds)))
+
+def ffloat_of(+dec: Nat, d: Digits) -> String:
+  Digits{+ds, +k} = d
+  Bool.pick(String, Nat.is_ge(k, 1000n), fixed_at(dec, ds, Nat.sub(k, 1000n)), fixed_below(dec, ds, k))
+
+# showFFloat (Just dec) x "" (Haskell's printf "%.<dec>f"): dec decimals
+# (none and no point at 0), the shortest digits rounded half to even;
+# "-" before a negative number or a negative zero ("-0.00")
+def ffloat(+dec: Nat, +x: D.F64) -> String:
+  DB.db.if(String, D.is_nan(x), u => "NaN", u => sign(x) ++ DB.db.if(String, D.is_finite(x), v => DB.db.if(String, D.is_zero(x), w => fixed_at(dec, [0n], 0n), w => ffloat_of(dec, digits(x))), v => "Infinity"))
+
+def efloat_zero(+dec: Nat) -> String:
+  Bool.pick(String, Nat.is_eq(dec, 0n), "0e0", "0." ++ zeros(dec) ++ "e0")
+
+def efloat_of(+dec: Nat, d: Digits) -> String:
+  Digits{+ds, +k} = d
+  exponent_at(dec, ds, k)
+
+# showEFloat (Just dec) x "" (Haskell's printf "%.<dec>e"): d.ddde<n>
+# with dec decimals ("1e4", no point, at 0)
+def efloat(+dec: Nat, +x: D.F64) -> String:
+  DB.db.if(String, D.is_nan(x), u => "NaN", u => sign(x) ++ DB.db.if(String, D.is_finite(x), v => DB.db.if(String, D.is_zero(x), w => efloat_zero(dec), w => efloat_of(dec, digits(x))), v => "Infinity"))
