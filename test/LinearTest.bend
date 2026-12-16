@@ -140,6 +140,47 @@ def check_residual(r: Result<&2, &2, L.Err, L.Solved>, +n: Nat, +a: List<&2, D.F
     case Fail{_}:
       False{}
 
+def same_bits(xs: List<&2, D.F64>, ys: List<&2, D.F64>) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}:
+      True{}
+    case Con{+a, ta} Con{+b, tb}:
+      Bool.and(Bool.and(U32.is_eq(D.word_hi(a), D.word_hi(b)), U32.is_eq(D.word_lo(a), D.word_lo(b))), same_bits(ta, tb))
+    case _ _:
+      False{}
+
+def same_solved(g: Result<&2, &2, L.Err, L.GaussJ>, s: Result<&2, &2, L.Err, L.Solved>) -> Bool:
+  match g s:
+    case Done{L.GaussJ{a, b, None{}}} Done{L.Solved{x, inv}}:
+      Bool.and(same_bits(a, inv), same_bits(b, x))
+    case _ _:
+      False{}
+
+def stop_code(m: Maybe<&2, L.Stop>) -> U32:
+  match m:
+    case None{}:
+      0
+    case Some{L.Small{}}:
+      1
+    case Some{L.Twice{}}:
+      2
+    case Some{L.Unset{}}:
+      3
+
+def check_stop(g: Result<&2, &2, L.Err, L.GaussJ>, +code: U32) -> Bool:
+  match g:
+    case Done{L.GaussJ{a, b, s}}:
+      U32.is_eq(stop_code(s), code)
+    case Fail{_}:
+      False{}
+
+def check_stopped(g: Result<&2, &2, L.Err, L.GaussJ>, ea: List<&2, D.F64>, eb: List<&2, D.F64>, +code: U32) -> Bool:
+  match g:
+    case Done{L.GaussJ{a, b, s}}:
+      same_bits(a, ea) && same_bits(b, eb) && U32.is_eq(stop_code(s), code)
+    case Fail{_}:
+      False{}
+
 def check_order(result: Result<&2, &2, L.Err, L.Normal>) -> Bool:
   match result:
     case Done{L.Normal{[a], [b]}}:
@@ -236,7 +277,27 @@ def test() -> Bool:
   +unit : List<&2, D.F64> = [one, one, one, one]
   t15 = check_order(L.normal_equations([unit], [big, one, D.neg(big), one], unit))
 
-  t1 && t2 && t3 && t4 && t5 && t6 && t7 && t8 && t9 && t10 && t11 && t12 && t13 && t14 && t15
+  # 16-19. gaussj: where solve_spd answers, the same bits; where the C
+  # stops, the state it leaves. [[1,1],[1,1]]: the scan's last tie,
+  # (1,1), is the first pivot; row 0 becomes [0,-1], b [0,1]; the next
+  # pivot, (0,0), is 0 < 1e-34.
+  t16 = same_solved(L.gaussj(2n, [three, three, three, five], [five, six]), L.solve_spd(2n, [three, three, three, five], [five, six])) &&
+        same_solved(L.gaussj(3n, [D.of_nat(9n), D.of_nat(18n), D.of_nat(48n), D.of_nat(18n), D.of_nat(48n), D.of_nat(144n), D.of_nat(48n), D.of_nat(144n), D.of_nat(468n)], [one, two, three]),
+                    L.solve_spd(3n, [D.of_nat(9n), D.of_nat(18n), D.of_nat(48n), D.of_nat(18n), D.of_nat(48n), D.of_nat(144n), D.of_nat(48n), D.of_nat(144n), D.of_nat(468n)], [one, two, three]))
+  t17 = check_stopped(L.gaussj(2n, [one, one, one, one], [one, one]), [z, D.neg(one), one, one], [z, one], 1)
+  # all NaN: no first pivot; a NaN block after the first pivot: the
+  # second scan finds nothing, pivots on (0,0) again, the third meets it
+  +nan = D.div(z, z)
+  t18 = check_stop(L.gaussj(1n, [nan], [one]), 3)
+  t19 = check_stop(L.gaussj(3n, [one, z, z, z, nan, nan, z, nan, nan], [one, one, one]), 2) &&
+        check_stop(L.gaussj(1n, [D.neg(one)], [one]), 1) &&
+        check_stop(L.gaussj(2n, [three, three, three, five], [five, six]), 0)
+  # 20. A stop after a swap is not unscrambled: [[1,2],[0.5,1]] pivots
+  # on (0,1), swapping the rows, then meets 0 at (0,0).
+  +half = f("0.5")
+  t20 = check_stopped(L.gaussj(2n, [one, two, half, one], [one, one]), [z, D.neg(half), half, half], [half, half], 1)
+
+  t1 && t2 && t3 && t4 && t5 && t6 && t7 && t8 && t9 && t10 && t11 && t12 && t13 && t14 && t15 && t16 && t17 && t18 && t19 && t20
 
 def main() -> IO(Unit):
   Bool.pick(IO(Unit), test(), IO.print("Linear: Gauss-Jordan, parallel normal equations, bounded LS and laws OK"), IO.die(Unit, 1, "Linear test failed"))

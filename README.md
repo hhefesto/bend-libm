@@ -121,6 +121,19 @@ the bits of a 32-bit int (strtol holds at `LONG_MAX` and `LONG_MIN`; the
 int keeps their low 32 bits). A C string ends at its NUL: cut a NUL and
 what follows before calling them.
 
+`Scan.bend` is glibc 2.42's `sscanf` conversion `%lf`, which is not
+`strtod`: after white space and a sign it takes `nan` with an optional
+`(chars)`, `inf` or `infinity`, or the longest run that keeps the shape
+of a number (`0x` and hex digits, digits, one point, the exponent letter
+once a digit came, a sign right after it), fails a run that is only a
+sign, only `0x`, or ends in an exponent letter with no digit
+(`sscanf("1e", "%lf")` answers 0 where strtod reads 1), and then gives
+the run to `Dec.strtod`, failing only when it reads nothing (`0x.` reads
+0 and takes 3 codes; glibc 2.44 fails it). `Scan.lf(cs)` is `Eof`,
+`Mismatch` or `Took{x, n}` (n: the codes taken, white space included);
+`Scan.lfs(k, cs)` is `sscanf(cs, "%lf %lf ...")` with k conversions: the
+numbers read, and whether it answers EOF.
+
 `Fmt.bend` writes a double as `printf`'s `%e`, `%f` and `%g` (and `%E`,
 `%F`, `%G`) do, with the flags `- + space # 0`, a width and a precision:
 `Fmt.format(Fmt.spec("%9.6g"), x)`. The digits are the exact value's,
@@ -158,6 +171,20 @@ C program whose NaNs are printed or compared bit for bit uses
 (200,000 operations against inline `addsd`/`subsd`/`mulsd`/`divsd`, 0
 differences).
 
+`X87.bend` is a C `long double` quotient stored in a double, as GCC
+compiles it on x86-64: `X87.div(x, y)` is `(double)((long double)x /
+(long double)y)`, two roundings (to the x87's 64-bit significand, then to
+binary64), so it differs from `F64.div` by an ulp when the first rounding
+lands on a midpoint between two doubles (about one quotient in 10,000).
+Spectra's extrinsic background divides by `long double` factorials this
+way. Exact long division with guard and sticky bits; checked against the
+machine's `fdivp` (test/x87.c) on 8 million drawn pairs (random finite
+numbers, subnormals, zeros, infinities, small integers and n! for n <= 22
+as divisors), 0 differences, 786 of them pairs where one rounding would
+have been an ulp off; dropping the sticky bit is caught. Rounding the
+64-bit tie up instead of to even cannot be: two 53-bit significands never
+divide to an exact 65-bit quotient, so that tie never happens.
+
 **Parallelism.** Each function is a scalar function of one number: it has
 no work of its own to split (its steps depend each on the last, as in C).
 A caller runs as many of them at once as it has arguments.
@@ -193,6 +220,13 @@ its nixpkgs' glibc (2.42):
   decimal, past 2^64, not numbers, unclosed) and a junk tail. The number's
   bits, the count of codes taken and atoi's int must all agree (320,000
   texts by hand, 0 differences).
+- **scan**: `test/ScanTest.bend` against the machine's `sscanf`
+  (`test/sscanf.c`): 77 odd texts (exponents with no digits, `0x` with and
+  without digits, `nan(` unclosed, `infin`, signs, points, white space),
+  then 200,000 drawn texts of up to 12 codes from the chars numbers are
+  made of; `%lf%n`'s answer, codes taken and bits, and `%lf %lf`'s answer
+  and both numbers, must agree (0 differences on glibc 2.42; a later
+  glibc, which fails `0x.`, has those texts left out and says so).
 - **fmt**: `test/FmtTest.bend` against the machine's `snprintf`
   (`test/snprintf.c`): 26 directives on 46 values (zeros, ties, carries,
   the edges of `%g`'s styles, infinities and NaNs of both signs, the
@@ -272,6 +306,15 @@ and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
   `A⁻¹` by full-pivot Gauss-Jordan elimination on linear `Base.Array`
   storage (no `@unsafe`), rejecting pivots with `|pivot| < 1e-34` (or
   `pivot < 1e-34` for `solve_spd`, matching Numerical Recipes `gaussj`).
+* `gaussj(n, a, b)` is that `gaussj` where its C stops: the same pivots
+  and operations as `solve_spd`, nothing required to be finite, and at a
+  pivot below 1e-34 (`Small`), a column pivoted twice (`Twice`, only
+  after a scan of NaNs, which re-pivots on the last row and column) or a
+  first scan with no pivot (`Unset`, where the C reads uninitialized
+  indices) it returns the matrix and right-hand side as they are then,
+  unscrambled only when it ran to the end. Checked: the same bits as
+  `solve_spd` where both answer, the state of two stopped matrices (one
+  after a row swap) and each stop; three planted mistakes caught.
 * `normal_equations(cols, y, w)` builds `(Xᵀ W X, Xᵀ W y)` accumulating
   each entry in exact point order `i = 0..m-1` while evaluating all
   independent lower-triangle and right-hand-side entries in parallel

@@ -495,6 +495,162 @@ def solve(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Result
 def solve_spd(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
   solve_with(True{}, n, a_list, b_list)
 
+# ---- Numerical Recipes' gaussj, where its C stops ----
+#
+# gaussj(n, a, b): the full-pivot Gauss-Jordan of solve_spd (same scan,
+# swaps, signed pivot test and order of operations) as the C of Numerical
+# Recipes runs it, one right-hand side, with nothing checked: no input or
+# pivot is required to be finite, and where the C returns early it hands
+# back the matrix and the right-hand side as they are then (the C's
+# caller goes on with them):
+#
+#   Small  a pivot < 1e-34 (signed), after its rows were swapped and
+#          before they are scaled; nothing is unscrambled;
+#   Twice  a scan meets a column pivoted twice (the C's "Singular
+#          Matrix-1"). Only a scan that found no pivot, every candidate
+#          NaN, leads there: the C then pivots again on the row and
+#          column it last picked;
+#   Unset  the first scan finds no pivot: the C would read its
+#          uninitialized row and column, so there is no answer.
+#
+# With no stop, a is A^-1 and b the solution. Not parallel: each pivot
+# step reads the last one's matrix.
+
+type Stop is Data:
+  Small{}
+  Twice{}
+  Unset{}
+
+type GaussJ is Data:
+  GaussJ{a: List<&2, D.F64>, b: List<&2, D.F64>, stop: Maybe<&2, Stop>}
+
+# the state: the last pivot's row and column, and a stop code (0 none,
+# 1 Small, 2 Twice, 3 Unset)
+type NJ is Type:
+  NJ{a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>, r: U32, c: U32, stop: U32}
+
+def nj_after_elim(ab: Array<D.F64> & Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>, +r: U32, +c: U32) -> NJ:
+  match ab:
+    case (a1, b1):
+      NJ{a1, b1, piv, rows, cols, r, c, 0}
+
+def nj_with_pivot(small: Bool, +n_nat: Nat, +n: U32, +r: U32, +c: U32, +pivot: D.F64, a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> NJ:
+  match small:
+    case True{}:
+      NJ{a, b, piv, rows, cols, r, c, 1}
+    case False{}:
+      +inv = D.div(D.one(), pivot)
+      a1 = Array.set(D.F64, a, U32.add(U32.mul(c, n), c), D.one())
+      a2 = scale_row_loop(n_nat, n, c, 0, inv, a1)
+      b1 = scale_f_set(c, inv, Array.get(D.F64, b, c))
+      nj_after_elim(elim_j_loop(n_nat, n_nat, n, c, 0, a2, b1), piv, rows, cols, r, c)
+
+def nj_read_pivot(+n_nat: Nat, +n: U32, +r: U32, +c: U32, ra: Array<D.F64> & D.F64, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> NJ:
+  match ra:
+    case (a1, +pivot):
+      nj_with_pivot(D.lt(pivot, pivot_eps()), n_nat, n, r, c, pivot, a1, b, piv, rows, cols)
+
+def nj_after_swap(+n_nat: Nat, +n: U32, +step: U32, +r: U32, +c: U32, ab: Array<D.F64> & Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> NJ:
+  match ab:
+    case (a1, b1):
+      rows1 = Array.set(U32, rows, step, r)
+      cols1 = Array.set(U32, cols, step, c)
+      nj_read_pivot(n_nat, n, r, c, Array.get(D.F64, a1, U32.add(U32.mul(c, n), c)), b1, piv, rows1, cols1)
+
+def nj_inc_piv(+n_nat: Nat, +n: U32, +step: U32, +r: U32, +c: U32, a: Array<D.F64>, b: Array<D.F64>, rp: Array<U32> & U32, rows: Array<U32>, cols: Array<U32>) -> NJ:
+  match rp:
+    case (piv1, pc):
+      piv2 = Array.set(U32, piv1, c, U32.add(pc, 1))
+      nj_after_swap(n_nat, n, step, r, c, swap_rows_if(U32.is_ne(r, c), n_nat, n, r, c, a, b), piv2, rows, cols)
+
+# after a scan: 0 pivot (found, or the last one again), 2 Twice, 3 Unset
+def nj_scan_code(found: Bool, bad: Bool, +step: U32) -> U32:
+  match found bad:
+    case _ True{}:
+      2
+    case True{} False{}:
+      0
+    case False{} False{}:
+      Bool.pick(U32, U32.is_eq(step, 0), 3, 0)
+
+def nj_use_piv(+code: U32, +n_nat: Nat, +n: U32, +step: U32, +r: U32, +c: U32, a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>) -> NJ:
+  match code:
+    case 0:
+      nj_inc_piv(n_nat, n, step, r, c, a, b, Array.get(U32, piv, c), rows, cols)
+    case _:
+      NJ{a, b, piv, rows, cols, r, c, code}
+
+def nj_got_piv(+n_nat: Nat, +n: U32, +step: U32, res: Array<D.F64> & (Array<U32> & Piv), b: Array<D.F64>, rows: Array<U32>, cols: Array<U32>) -> NJ:
+  match res:
+    case (a1, (piv1, Piv{big, +r, +c, found, bad})):
+      nj_use_piv(nj_scan_code(found, bad, step), n_nat, n, step, r, c, a1, b, piv1, rows, cols)
+
+# a scan starts from the last pivot's row and column: no candidate (all
+# NaN) leaves them
+def nj_go(go: Bool, +n_nat: Nat, +n: U32, +step: U32, a: Array<D.F64>, b: Array<D.F64>, piv: Array<U32>, rows: Array<U32>, cols: Array<U32>, +r: U32, +c: U32, +s: U32) -> NJ:
+  match go:
+    case False{}:
+      NJ{a, b, piv, rows, cols, r, c, s}
+    case True{}:
+      nj_got_piv(n_nat, n, step, piv_j_loop(n_nat, n_nat, n, 0, a, piv, Piv{zero(), r, c, False{}, False{}}), b, rows, cols)
+
+def nj_step(+n_nat: Nat, +n: U32, +step: U32, st: NJ) -> NJ:
+  match st:
+    case NJ{a, b, piv, rows, cols, +r, +c, +s}:
+      nj_go(U32.is_eq(s, 0), n_nat, n, step, a, b, piv, rows, cols, r, c, s)
+
+def nj_loop(rem: Nat, +n_nat: Nat, +n: U32, +step: U32, st: NJ) -> NJ:
+  match rem:
+    case 0n:
+      st
+    case 1n+q:
+      nj_loop(q, n_nat, n, U32.add(step, 1), nj_step(n_nat, n, step, st))
+
+def nj_stop(+s: U32) -> Maybe<&2, Stop>:
+  match s:
+    case 0:
+      None{}
+    case 1:
+      Some{Small{}}
+    case 2:
+      Some{Twice{}}
+    case _:
+      Some{Unset{}}
+
+def nj_unscramble(done: Bool, +n_nat: Nat, +n: U32, a: Array<D.F64>, rows: Array<U32>, cols: Array<U32>) -> Array<D.F64>:
+  match done:
+    case True{}:
+      unscramble_loop(n_nat, n_nat, n, a, rows, cols)
+    case False{}:
+      a
+
+def nj_finish(+n_nat: Nat, +n: U32, st: NJ) -> GaussJ:
+  match st:
+    case NJ{a, b, piv, rows, cols, r, c, +s}:
+      a1 = nj_unscramble(U32.is_eq(s, 0), n_nat, n, a, rows, cols)
+      GaussJ{dump_f(Nat.mul(n_nat, n_nat), a1), dump_f(n_nat, b), nj_stop(s)}
+
+def gaussj_nonempty(+n: Nat, a_list: List<&2, D.F64>, b_list: List<&2, D.F64>) -> GaussJ:
+  +d1 = arr_depth(n)
+  +d2 = arr_depth(Nat.mul(n, n))
+  +nu = U32.from_nat(n)
+  st : NJ = NJ{load_f(d2, a_list), load_f(d1, b_list), Array.new(U32, d1, 0), Array.new(U32, d1, 0), Array.new(U32, d1, 0), 0, 0, 0}
+  nj_finish(n, nu, nj_loop(n, n, nu, 0, st))
+
+def gaussj_checked(dim_ok: Bool, empty: Bool, +n: Nat, a_list: List<&2, D.F64>, b_list: List<&2, D.F64>) -> Result<&2, &2, Err, GaussJ>:
+  match dim_ok empty:
+    case False{} _:
+      Fail{BadDim{}}
+    case True{} True{}:
+      Done{GaussJ{[], [], None{}}}
+    case True{} False{}:
+      Done{gaussj_nonempty(n, a_list, b_list)}
+
+# a: n*n row-major, b: n.
+def gaussj(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Result<&2, &2, Err, GaussJ>:
+  +dim_ok = fits(n) && Nat.is_eq(List.length(&2, D.F64, a_list), Nat.mul(n, n)) && Nat.is_eq(List.length(&2, D.F64, b_list), n)
+  gaussj_checked(dim_ok, Nat.is_eq(n, 0n), n, a_list, b_list)
+
 # ---- Parallel weighted normal equations ----
 #
 # Each entry A[j, k] (k <= j) and b[j] accumulates in exact point order

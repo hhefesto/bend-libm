@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Fmt" "Show" "Sse" "Float32" "Linear" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Float32" "Linear" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -190,6 +190,20 @@
         sse = inSource "sse" [ pkgs.clang ] ''
           (cd test && bend SseTest.bend -o ../s)
           ./s 200000 4242
+        '';
+
+        # Scan.lf and Scan.lfs against the machine's sscanf "%lf%n" and
+        # "%lf %lf"
+        scan = inSource "scan" [ pkgs.clang ] ''
+          (cd test && bend ScanTest.bend -o ../s)
+          ./s 200000 4242
+        '';
+
+        # X87.div against the machine's long double division stored in a
+        # double (fdivp, then fstpl)
+        x87 = inSource "x87" [ pkgs.clang ] ''
+          (cd test && bend X87Test.bend -o ../x)
+          ./x 200000 4242
         '';
 
         # Float32 conversions and arithmetic against hardware SSE binary32
