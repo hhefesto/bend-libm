@@ -185,6 +185,24 @@ have been an ulp off; dropping the sticky bit is caught. Rounding the
 64-bit tie up instead of to even cannot be: two 53-bit significands never
 divide to an exact 65-bit quotient, so that tie never happens.
 
+`Delphi.bend` writes a double as Delphi's SysUtils does (C++Builder's
+VCL): `Delphi.float.to.str(x)` is `FloatToStr(x)` (15 significant digits
+at most, scientific as `1E15` and `1E-5` from 1E15 up and below 0.0001)
+and `Delphi.format.float(d, x)` is `FormatFloat` under `"0."` and d
+times `#` (`"0.###"`: a 0 before the point, the decimals that are not
+zeros, the point only with a decimal after it), with `NAN`, `INF` and
+`-INF`; both as character codes, the decimal separator the point. They
+stand on `Delphi.decimal` (FloatToDecimal): the value's 18 significant
+digits rounded half up on the digits at the precision or at the last
+decimal asked, so a tie at the cut goes away from zero
+(`FormatFloat("0.####", 0.03125)` is `0.0313`, where `%.4f` gives
+`0.0312`). Spectra's dialogs and its Widths box show numbers this way.
+**Not checked against Delphi's RTL**, which was not at hand (it scales
+the value to an 18-digit integer on the x87 before that rounding; here
+the 18 digits are the nearest to the value, which is what that scaling
+gives whenever its products are exact): the check below says only that
+the Bend and a C transcription of the same rule agree.
+
 **Parallelism.** Each function is a scalar function of one number: it has
 no work of its own to split (its steps depend each on the last, as in C).
 A caller runs as many of them at once as it has arguments.
@@ -234,6 +252,14 @@ its nixpkgs' glibc (2.42):
   directive and double pairs (any bit pattern, odd numbers over powers of
   two whose last digit is a 5, decimal texts, powers of ten and their
   neighbours), compared text for text (400,000 by hand, 0 differences).
+- **delphi**: `test/DelphiTest.bend` against the same rule written in C
+  on glibc's digits (`test/delphi.c`): 55 texts by hand (FloatToStr's two
+  styles and their edges, FormatFloat's cut and its ties, zero, the
+  signs, NAN and INF), 700 fixed values under FloatToStr and FormatFloat
+  of one to six decimals, then 200,000 drawn ones (any bit pattern, odd
+  integers over powers of two whose digits end in a 5, decimal texts,
+  powers of ten and their neighbours), 0 differences. It does not say
+  that Delphi's RTL gives these texts.
 
 By hand:
 

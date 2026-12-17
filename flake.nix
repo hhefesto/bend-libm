@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Float32" "Linear" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Delphi" "Float32" "Linear" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -204,6 +204,13 @@
         x87 = inSource "x87" [ pkgs.clang ] ''
           (cd test && bend X87Test.bend -o ../x)
           ./x 200000 4242
+        '';
+
+        # Delphi.float.to.str and Delphi.format.float against the same
+        # rule written in C on glibc's digits (test/delphi.c)
+        delphi = inSource "delphi" [ pkgs.clang ] ''
+          (cd test && bend DelphiTest.bend -o ../d)
+          ./d 200000 4242
         '';
 
         # Float32 conversions and arithmetic against hardware SSE binary32
