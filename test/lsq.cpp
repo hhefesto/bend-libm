@@ -1,7 +1,8 @@
 // lsq <count> <seed>: LsqTest.bend's cases through Eigen, the same lines.
 // Build without optimization tricks on the arithmetic:
 //   g++ -std=c++17 -O0 -ffp-contract=off -march=x86-64 -I<eigen> lsq.cpp
-// (x86-64 with SSE2 only: packets of two doubles, no FMA).
+// (x86-64 with SSE2 only: packets of two doubles, no FMA), and with
+// -DEIGEN_DONT_VECTORIZE for the build without packets.
 #include <Eigen/Dense>
 #include <cmath>
 #include <cstdint>

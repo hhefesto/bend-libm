@@ -8,6 +8,7 @@ import Base
 import ./Fft.bend as F
 import ./Complex3.bend as C
 import ../bend-collections/src/math/f64.bend as D
+import ./Build.bend as B
 
 
 # Column-pivoted QR: A P = Q R. Keep the three reflectors and the
@@ -37,17 +38,17 @@ def apply.at(h: C.House, a: C.V, skip: Bool) -> C.V:
 def apply(+h: C.House, a: C.V) -> C.V:
   apply.at(h, a, C.is_zero(C.tau(h)))
 
-def full(a: C.V) -> C.House:
+def full(a: C.V, how: B.Build) -> C.House:
   C.V{x, y, z} = a
-  C.house(x, y, z)
+  C.house(x, y, z, how)
 
-def tail(a: C.V) -> C.House:
+def tail(a: C.V, how: B.Build) -> C.House:
   C.V{x, y, z} = a
-  C.house(y, z, F.zero())
+  C.house(y, z, F.zero(), how)
 
-def single(a: C.V) -> C.House:
+def single(a: C.V, how: B.Build) -> C.House:
   C.V{x, y, z} = a
-  C.house(z, F.zero(), F.zero())
+  C.house(z, F.zero(), F.zero(), how)
 
 def norm(v: C.V) -> D.F64:
   D.sqrt(C.norm2(v))
@@ -82,44 +83,44 @@ def packed(p: Pivot, swap: Bool, +a: C.House, +b: C.House, +c: C.House, col: C.V
   w : C.V = C.V{F.zero(), F.zero(), C.diag(c)}
   QR{p, swap, C.M{x, y, w}, a, b, c, rank(n, m, C.mag(z))}
 
-def second(p: Pivot, swap: Bool, h: C.House, +v: C.V, w: C.V, n: D.F64, m: D.F64) -> QR:
-  +g = tail(v)
+def second(p: Pivot, swap: Bool, h: C.House, +v: C.V, w: C.V, n: D.F64, m: D.F64, +how: B.Build) -> QR:
+  +g = tail(v, how)
   +end = C.last2(g, w)
-  packed(p, swap, h, g, single(end), v, end, n, m)
+  packed(p, swap, h, g, single(end, how), v, end, n, m)
 
-def select(p: Pivot, h: C.House, v: C.V, w: C.V, n: D.F64, m: D.F64, k: D.F64, swap: Bool) -> QR:
+def select(p: Pivot, h: C.House, v: C.V, w: C.V, n: D.F64, m: D.F64, k: D.F64, swap: Bool, how: B.Build) -> QR:
   match swap:
     case True{}:
-      second(p, True{}, h, w, v, n, k)
+      second(p, True{}, h, w, v, n, k, how)
     case False{}:
-      second(p, False{}, h, v, w, n, m)
+      second(p, False{}, h, v, w, n, m, how)
 
-def start(p: Pivot, u: C.V, +v: C.V, +w: C.V, n: D.F64) -> QR:
-  +h = full(u)
+def start(p: Pivot, u: C.V, +v: C.V, +w: C.V, n: D.F64, +how: B.Build) -> QR:
+  +h = full(u, how)
   +a = apply(h, v)
   +b = apply(h, w)
   +m = norm.tail(norm(v), a)
   +k = norm.tail(norm(w), b)
-  select(p, h, a, b, n, m, k, D.lt(m, k))
+  select(p, h, a, b, n, m, k, D.lt(m, k), how)
 
-def pivot(a: C.V, b: C.V, c: C.V, x: D.F64, y: D.F64, z: D.F64, mid: Bool, end: Bool) -> QR:
+def pivot(a: C.V, b: C.V, c: C.V, x: D.F64, y: D.F64, z: D.F64, mid: Bool, end: Bool, how: B.Build) -> QR:
   match mid end:
     case _ True{}:
-      start(End{}, c, b, a, z)
+      start(End{}, c, b, a, z, how)
     case True{} False{}:
-      start(Middle{}, b, a, c, y)
+      start(Middle{}, b, a, c, y, how)
     case False{} False{}:
-      start(First{}, a, b, c, x)
+      start(First{}, a, b, c, x, how)
 
-def factor.cols(cols: C.M) -> QR:
+def factor.cols(cols: C.M, how: B.Build) -> QR:
   C.M{+a, +b, +c} = cols
   +x = norm(a)
   +y = norm(b)
   +z = norm(c)
-  pivot(a, b, c, x, y, z, D.lt(x, y), D.lt(x, z) && D.lt(y, z))
+  pivot(a, b, c, x, y, z, D.lt(x, y), D.lt(x, z) && D.lt(y, z), how)
 
-def factor(m: C.M) -> QR:
-  factor.cols(C.tr(m))
+def factor(m: C.M, how: B.Build) -> QR:
+  factor.cols(C.tr(m), how)
 
 def transform(q: QR, v: C.V) -> C.V:
   QR{p, s, r, a, b, c, n} = q
@@ -177,12 +178,12 @@ def result(+q: QR, v: C.V) -> C.V:
 def checked(+v: C.V) -> Maybe<&2, C.V>:
   Bool.pick(Maybe<&2, C.V>, C.valid(v), Some{v}, None{})
 
-def solve.at(m: C.M, v: C.V, ok: Bool) -> Maybe<&2, C.V>:
+def solve.at(m: C.M, v: C.V, ok: Bool, how: B.Build) -> Maybe<&2, C.V>:
   match ok:
     case False{}:
       None{}
     case True{}:
-      checked(result(factor(m), v))
+      checked(result(factor(m, how), v))
 
-def solve(+m: C.M, +v: C.V) -> Maybe<&2, C.V>:
-  solve.at(m, v, C.safe(m) && C.valid(v))
+def solve(+m: C.M, +v: C.V, how: B.Build) -> Maybe<&2, C.V>:
+  solve.at(m, v, C.safe(m) && C.valid(v), how)

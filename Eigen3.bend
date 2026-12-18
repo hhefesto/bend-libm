@@ -10,6 +10,7 @@ import ./Complex3.bend as C
 import ../bend-collections/src/math/f64.bend as D
 
 import ./Schur3.bend as S
+import ./Build.bend as B
 
 # Columns V satisfy A V = V diag(lambda), normalized and jointly
 # sorted by increasing |lambda|. A repeated value need not have a full
@@ -59,7 +60,7 @@ def unit.at(v: C.V, +norm: D.F64, positive: Bool) -> C.V:
   C.V{x, y, z} = v
   match positive:
     case True{}:
-      C.V{C.over(x, norm), C.over(y, norm), C.over(z, norm)}
+      C.V{C.over.real(x, norm), C.over.real(y, norm), C.over.real(z, norm)}
     case False{}:
       C.V{x, y, z}
 
@@ -77,35 +78,35 @@ def safety(m: C.M) -> D.F64:
   +n = D.sqrt(D.add(l, r))
   D.mul(C.eps(), Bool.pick(D.F64, D.lt(n, C.tiny()), C.tiny(), n))
 
-def vectors(s: S.State) -> Basis:
+def vectors(s: S.State, +how: B.Build) -> Basis:
   S.Form{+t, +u} = s
   C.M{C.V{+a, +b, c}, C.V{d, +e, f}, C.V{g, h, +i}} = t
   +eps = safety(t)
   x = C.div(C.neg(b), gap(F.sub(a, e), eps))
   +z = C.div(C.neg(f), gap(F.sub(e, i), eps))
   y = C.div(F.sub(C.neg(c), F.mul(b, z)), gap(F.sub(a, i), eps))
-  v1 = C.product(u, C.V{C.one(), F.zero(), F.zero()})
-  v2 = C.product(u, C.V{x, C.one(), F.zero()})
-  v3 = C.product(u, C.V{y, z, C.one()})
+  v1 = C.product(u, C.V{C.one(), F.zero(), F.zero()}, how)
+  v2 = C.product(u, C.V{x, C.one(), F.zero()}, how)
+  v3 = C.product(u, C.V{y, z, C.one()}, how)
   sort(Entry{a, unit(v1)}, Entry{e, unit(v2)}, Entry{i, unit(v3)})
 
 def check(+b: Basis) -> Maybe<&2, Basis>:
   Basis{v, m} = b
   Bool.pick(Maybe<&2, Basis>, C.valid(v) && C.good(m), Some{b}, None{})
 
-def finish(s: Maybe<&2, S.State>) -> Maybe<&2, Basis>:
+def finish(s: Maybe<&2, S.State>, how: B.Build) -> Maybe<&2, Basis>:
   match s:
     case None{}:
       None{}
     case Some{a}:
-      check(vectors(a))
+      check(vectors(a, how))
 
-def run(m: C.M, ok: Bool) -> Maybe<&2, Basis>:
+def run(m: C.M, ok: Bool, +how: B.Build) -> Maybe<&2, Basis>:
   match ok:
     case False{}:
       None{}
     case True{}:
-      finish(S.schur(m))
+      finish(S.schur(m, how), how)
 
-def eigen(+m: C.M) -> Maybe<&2, Basis>:
-  run(m, C.safe(m))
+def eigen(+m: C.M, how: B.Build) -> Maybe<&2, Basis>:
+  run(m, C.safe(m), how)

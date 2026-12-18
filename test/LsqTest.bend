@@ -2,11 +2,12 @@ import Base
 import ../../bend-collections/src/math/f64.bend as D
 import ../Hex.bend as H
 import ../Lsq.bend as L
+import ../Build.bend as B
 
 # Lsq.bend against Eigen (test/lsq.cpp, the same draws):
 #
-#   bend test/LsqTest.bend -o l && ./l <count> <seed> > bend.txt
-#   g++ -O0 -ffp-contract=off -march=x86-64 test/lsq.cpp -o e && ./e <count> <seed> > eigen.txt
+#   bend test/LsqTest.bend -o l && ./l <count> <seed> [scalar] > bend.txt
+#   g++ -O0 -ffp-contract=off -march=x86-64 [-DEIGEN_DONT_VECTORIZE] test/lsq.cpp -o e && ./e <count> <seed> > eigen.txt
 #   cmp bend.txt eigen.txt
 #
 # A case is n rows (4 to 33). Kinds 0 to 7 are the regression's matrix
@@ -122,8 +123,8 @@ def fit.line(m: Maybe<&2, L.Fit>) -> String:
       L.Fit{c0, c1, c2, sd, mean} = f
       " " ++ H.bits(c0) ++ " " ++ H.bits(c1) ++ " " ++ H.bits(c2) ++ " " ++ H.bits(sd) ++ " " ++ H.bits(mean)
 
-def line(+xs: List<&2, D.F64>, ys: List<&2, D.F64>) -> String:
-  qr.line(L.qr(L.ones(xs), xs, L.squares(xs))) ++ fit.line(L.fit(xs, ys))
+def line(+xs: List<&2, D.F64>, ys: List<&2, D.F64>, +how: B.Build) -> String:
+  qr.line(L.qr(L.ones(xs), xs, L.squares(xs), how)) ++ fit.line(L.fit(xs, ys, how))
 
 # ---- a matrix of three drawn columns (kinds 8 to 11) ----
 
@@ -166,49 +167,49 @@ def v3.line(v: L.V3) -> String:
   L.V3{x, y, z} = v
   " " ++ H.bits(x) ++ " " ++ H.bits(y) ++ " " ++ H.bits(z)
 
-def solved(+f: L.QR, ys: List<&2, D.F64>) -> String:
-  qr.line(f) ++ v3.line(L.solve(f, ys))
+def solved(+f: L.QR, ys: List<&2, D.F64>, how: B.Build) -> String:
+  qr.line(f) ++ v3.line(L.solve(f, ys, how))
 
 # kind 11 with bit 6 of sel: the second column twice the first (rank 1)
-def general(+k: U32, +n: Nat, +s4: U32, +sel: U32) -> String:
+def general(+k: U32, +n: Nat, +s4: U32, +sel: U32, +how: B.Build) -> String:
   +a = nums(draws(n, s4), pow2(U32.add(20, U32.mul(4, U32.and(sel, 3)))))
   +b0 = nums(draws(n, U32.xor(s4, 2654435769)), pow2(U32.add(20, U32.mul(4, U32.and(U32.shrn(sel, 2n), 3)))))
   +b = Bool.pick(List<&2, D.F64>, Bool.and(U32.is_eq(k, 11), U32.is_eq(U32.and(sel, 64), 64)), twice(a), b0)
   +c = third(k, a, b, nums(draws(n, U32.xor(s4, 1013904223)), pow2(U32.add(20, U32.mul(4, U32.and(U32.shrn(sel, 4n), 3))))))
-  solved(L.qr(a, b, c), nums(draws(n, U32.xor(s4, 123456789)), pow2(16)))
+  solved(L.qr(a, b, c, how), nums(draws(n, U32.xor(s4, 123456789)), pow2(16)), how)
 
-def quad.case(+k: U32, +n: Nat, +flat: U32, +s2: U32, +s3: U32, +s4: U32) -> String:
+def quad.case(+k: U32, +n: Nat, +flat: U32, +s2: U32, +s3: U32, +s4: U32, how: B.Build) -> String:
   +ties = Bool.and(U32.is_eq(k, 5), U32.is_eq(U32.and(s3, 4), 4))
   +a = Bool.pick(D.F64, ties, D.one(), num(s2, pow2(12)))
   +b = Bool.pick(D.F64, ties, D.neg(D.one()), num(s3, pow2(12)))
   +xs = xs.of(draws(n, s4), k, 0n, a, b, s3)
-  line(xs, ys.of(draws(n, U32.xor(s4, 2654435769)), xs, k, flat, b, s3))
+  line(xs, ys.of(draws(n, U32.xor(s4, 2654435769)), xs, k, flat, b, s3), how)
 
-def case.pick(wide: Bool, +k: U32, +n: Nat, +flat: U32, +s2: U32, +s3: U32, +s4: U32) -> String:
+def case.pick(wide: Bool, +k: U32, +n: Nat, +flat: U32, +s2: U32, +s3: U32, +s4: U32, how: B.Build) -> String:
   match wide:
     case True{}:
-      general(k, n, s4, s3)
+      general(k, n, s4, s3, how)
     case False{}:
-      quad.case(k, n, flat, s2, s3, s4)
+      quad.case(k, n, flat, s2, s3, s4, how)
 
 # the case of seed s: its line (without the case's number)
-def case.of(+s: U32) -> String:
+def case.of(+s: U32, how: B.Build) -> String:
   +s1 = next(s)
   +s2 = next(s1)
   +s3 = next(s2)
   +s4 = next(s3)
   +n = Nat.add(4n, U32.to_nat(U32.mod(s1, 30)))
   +k = U32.mod(U32.shrn(s1, 8n), 12)
-  Nat.show(n) ++ " " ++ U32.show(k) ++ case.pick(U32.is_le(8, k), k, n, U32.mod(U32.shrn(s1, 16n), 8), s2, s3, s4)
+  Nat.show(n) ++ " " ++ U32.show(k) ++ case.pick(U32.is_le(8, k), k, n, U32.mod(U32.shrn(s1, 16n), 8), s2, s3, s4, how)
 
-def run(n: Nat, +i: Nat, +s: U32) -> IO(Unit):
+def run(n: Nat, +i: Nat, +s: U32, +how: B.Build) -> IO(Unit):
   match n:
     case 0n:
       IO.pure(Unit, Unit{})
     case 1n+p:
       do IO<Unit>:
-        IO.print(Nat.show(i) ++ " " ++ case.of(s))
-        run(p, Nat.add(i, 1n), next(next(next(next(next(s))))))
+        IO.print(Nat.show(i) ++ " " ++ case.of(s, how))
+        run(p, Nat.add(i, 1n), next(next(next(next(next(s))))), how)
 
 def args2(xs: List<String>) -> List<&2, String>:
   match xs:
@@ -224,4 +225,4 @@ def main() -> IO(Unit):
   do IO<Unit>:
     args : List<String> <- IO.args()
     +a : List<&2, String> = args2(args)
-    run(U32.to_nat(Maybe.default(&2, U32, U32.read(arg(a, 1n)), 0)), 0n, Maybe.default(&2, U32, U32.read(arg(a, 2n)), 1))
+    run(U32.to_nat(Maybe.default(&2, U32, U32.read(arg(a, 1n)), 0)), 0n, Maybe.default(&2, U32, U32.read(arg(a, 2n)), 1), Bool.pick(B.Build, String.eq(arg(a, 3n), "scalar"), B.Scalar{}, B.Packets{}))

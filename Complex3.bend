@@ -8,6 +8,7 @@ import Base
 import ./Fft.bend as F
 import ./Hypot.bend as H
 import ../bend-collections/src/math/f64.bend as D
+import ./Build.bend as B
 
 # Fixed-size complex algebra for ordinary-scale finite inputs.
 # M contains ROWS. tr is the transpose, not the Hermitian adjoint.
@@ -107,7 +108,7 @@ def div(x: F.Z, y: F.Z) -> F.Z:
   F.Z{+c, +d} = y
   ratio(a, b, c, d, D.lt(D.abs(c), D.abs(d)))
 
-# Eigen's packed complex division (Householder tail).
+# Eigen's packed complex division (pdiv_complex).
 def packet(x: F.Z, y: F.Z) -> F.Z:
   F.Z{+a, +b} = y
   +k = Bool.pick(D.F64, D.lt(D.abs(a), D.abs(b)), D.abs(b), D.abs(a))
@@ -139,7 +140,15 @@ def coefficient(x: F.Z, +beta: D.F64) -> F.Z:
   # A real minus a complex negates even a signed zero imaginary part.
   conj(over(F.Z{D.sub(beta, a), D.neg(b)}, beta))
 
-def reflect(+x: F.Z, y: F.Z, z: F.Z, tail: D.F64, skip: Bool) -> House:
+# a reflector's tail over c0 - beta: by packets, or std::complex's division
+def quot(how: B.Build, x: F.Z, y: F.Z) -> F.Z:
+  match how:
+    case B.Packets{}:
+      packet(x, y)
+    case B.Scalar{}:
+      div(x, y)
+
+def reflect(+x: F.Z, y: F.Z, z: F.Z, tail: D.F64, skip: Bool, +how: B.Build) -> House:
   match skip:
     case True{}:
       House{real(re(x)), F.zero(), F.zero(), F.zero()}
@@ -148,12 +157,12 @@ def reflect(+x: F.Z, y: F.Z, z: F.Z, tail: D.F64, skip: Bool) -> House:
       +beta = Bool.pick(D.F64, D.lt(re(x), zero()), r, D.neg(r))
       +den = F.sub(x, real(beta))
       tau = coefficient(x, beta)
-      House{real(beta), tau, packet(y, den), packet(z, den)}
+      House{real(beta), tau, quot(how, y, den), quot(how, z, den)}
 
-def house(+x: F.Z, +y: F.Z, +z: F.Z) -> House:
+def house(+x: F.Z, +y: F.Z, +z: F.Z, how: B.Build) -> House:
   F.Z{a, b} = x
   +tail = D.add(n2(y), n2(z))
-  reflect(x, y, z, tail, D.le(tail, tiny()) && D.le(sq(b), tiny()))
+  reflect(x, y, z, tail, D.le(tail, tiny()) && D.le(sq(b), tiny()), how)
 
 def diag(h: House) -> F.Z:
   House{b, t, u, v} = h
@@ -188,11 +197,27 @@ def safe(m: M) -> Bool:
   M{a, b, c} = m
   D.is_finite(D.add(norm2(a), D.add(norm2(b), norm2(c))))
 
-def dot(a: V, b: V) -> F.Z:
+# a row of a product of fixed size: with packets term by term, without
+# them the first term and the sum of the other two (redux unrolled)
+def sum3(how: B.Build, a: F.Z, b: F.Z, c: F.Z) -> F.Z:
+  match how:
+    case B.Packets{}:
+      F.add(F.add(a, b), c)
+    case B.Scalar{}:
+      F.add(a, F.add(b, c))
+
+def dot(a: V, b: V, how: B.Build) -> F.Z:
   V{x, y, z} = a
   V{u, v, w} = b
-  F.add(F.add(F.mul(x, u), F.mul(y, v)), F.mul(z, w))
+  sum3(how, F.mul(x, u), F.mul(y, v), F.mul(z, w))
 
-def product(m: M, +v: V) -> V:
+def product(m: M, +v: V, +how: B.Build) -> V:
   M{a, b, c} = m
-  V{dot(a, v), dot(b, v), dot(c, v)}
+  V{dot(a, v, how), dot(b, v, how), dot(c, v, how)}
+
+# a over the real k as Eigen divides a matrix by a real scalar: by the
+# complex (k, 0). The quotient's parts are a's over k; a zero part takes
+# its sign from the other part too (std::complex's division and
+# pdiv_complex agree here).
+def over.real(a: F.Z, k: D.F64) -> F.Z:
+  div(a, real(k))

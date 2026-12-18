@@ -288,15 +288,24 @@ natural arch, extrapolation and rejected inputs; it is not an error bound.
 ## Complex 3×3 matrices
 
 `Complex3.M` has three rows of three `Fft.Z` values. These are binary64,
-not F32. This fixed-size specialization follows Eigen's complex algorithms:
+not F32. This fixed-size specialization follows Eigen's complex algorithms
+bit for bit, as either of two builds of Eigen for x86-64 computes them
+(`Build.bend`): `Packets{}`, Eigen's default there (SSE2: a complex is
+one packet), or `Scalar{}`, with `EIGEN_DONT_VECTORIZE` defined before
+Eigen's headers. `eigen` and `solve` take the build, last. The two give
+other bits (18,596 of 20,000 drawn matrices) in two places: a
+reflector's tail over `c0 - beta` (with packets `pdiv_complex`, without
+them `std::complex`'s division) and a row of the eigenvectors' product
+`U X` (with packets term by term, without them the first term plus the
+sum of the other two).
 
-* `Eigen3.eigen(a)` returns `Some{Basis{values, vectors}}`, with unit
+* `Eigen3.eigen(a, build)` returns `Some{Basis{values, vectors}}`, with unit
   eigenvectors in **columns**, sorted along with their eigenvalues by
   nondecreasing magnitude. Over the complex numbers the equation is
   `A V = V diag(values)`. `Schur3` first reduces to Hessenberg form and
   chases the bulge with shifted QR (90 iterations maximum). Repeated
   eigenvalues do not guarantee independent eigenvectors.
-* `QR3.solve(a,b)` factors `A P = Q R` by column-pivoted Householder QR
+* `QR3.solve(a, b, build)` factors `A P = Q R` by column-pivoted Householder QR
   and returns `Some{x}`. Rank deficiency gives a basic least-squares
   solution, **not** a minimum-norm solution. Reflectors and the backsolve
   are ordered; independent systems can be solved in parallel.
@@ -307,6 +316,24 @@ not F32. This fixed-size specialization follows Eigen's complex algorithms:
 * The `eigen` check tests residuals, ordering, rank loss and rejection,
   plus structural transpose/permutation laws. It does not prove an
   error bound. This check needs no Eigen headers or external solver.
+* The `eigen3` check builds `test/eigen3.cpp` on nixpkgs' Eigen (3.4.1)
+  twice, with packets and with `EIGEN_DONT_VECTORIZE`, and compares
+  200,000 drawn matrices a build (two seeds): entries of four scales,
+  real matrices, triangular ones, symmetric ones with real couplings (a
+  Hamiltonian's shape), rank 2. Each line has `ComplexEigenSolver`'s
+  eigenvalues and eigenvectors and the solution of
+  `colPivHouseholderQr().solve(b)`. Eigen 3.4.1 normalizes the
+  eigenvectors with `stableNormalize()`; `Eigen3` follows `normalize()`,
+  as 3.4.0 and the 3.4.90 that Spectra embeds do, so the check compares
+  the eigenvalues and the solutions (0 differences), and the whole lines
+  were compared by hand against that 3.4.90 under GCC 15 at -O0 and
+  clang 21 at -O2: 0 differences of 20,000 a build.
+* A complex over a real is divided as Eigen divides a matrix by a real
+  scalar, by the complex `(k, 0)` (`Complex3.over.real`): the shift's
+  2x2 block over its norm and an eigenvector over its length. The parts
+  are the same as over `k`; a zero part's sign is not (a real matrix's
+  complex pair came out conjugated in 4 of 2,500 drawn real matrices
+  before this was followed).
 
 ## Single-precision binary32 conversions and arithmetic
 
@@ -360,15 +387,19 @@ and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
 
 `Lsq.bend` is Eigen's least squares on a real matrix of n rows (n >= 4)
 and three columns, bit for bit as Eigen 3.4 computes it built for x86-64
-with SSE2 only (packets of two doubles, no FMA, no fast-math):
+(no FMA, no fast-math) in either of `Build.bend`'s two builds:
+`Packets{}`, with SSE2's packets of two doubles, or `Scalar{}`, with
+`EIGEN_DONT_VECTORIZE` defined before Eigen's headers. `qr`, `solve`
+and `fit` take the build, last; the two give other bits in 17,457 of
+20,000 drawn cases.
 
-* `qr(a, b, c)` is `ColPivHouseholderQR` of the matrix whose columns are
+* `qr(a, b, c, build)` is `ColPivHouseholderQR` of the matrix whose columns are
   `a`, `b` and `c` (a `Matrix<double, Dynamic, 3>`): the pivots by the
   updated norms (the first of the greatest), LAPACK's norm downdate, the
   reflectors (`tau`, the essential parts), R's upper triangle and the
-  nonzero pivots. `solve(qr, y)` is its `solve`: the basic solution on
-  the nonzero pivots, zero elsewhere.
-* `fit(xs, ys)` is the quadratic through n points as Spectra's
+  nonzero pivots. `solve(qr, y, build)` is its `solve`: the basic
+  solution on the nonzero pivots, zero elsewhere.
+* `fit(xs, ys, build)` is the quadratic through n points as Spectra's
   `polynomial_regression_2nd_degree` does it: `[1 x x^2]`'s QR solved for
   `ys`, the standard deviation `sqrt(|y - X c|^2 / (n - 3))` and the
   mean of `ys`; `None` for n <= 3.
@@ -377,16 +408,20 @@ with SSE2 only (packets of two doubles, no FMA, no fast-math):
   accumulators, the odd packet, low + high, the odd term), which
   `squaredNorm`, `dot` and a reflector's `essential' * bottom` all
   follow; `X * c` goes ((x0 c0) + x1 c1) + x2 c2 by packets of two rows
-  and x0 c0 + (x1 c1 + x2 c2) for an odd last row.
-* The `lsq` check builds `test/lsq.cpp` on nixpkgs' Eigen (3.4.1) and
-  compares, line by line, 400,000 drawn cases (two seeds): matrices
+  and x0 c0 + (x1 c1 + x2 c2) for an odd last row. Without packets a
+  sum goes term by term from the first (`ssum`) and every row of
+  `X * c` is x0 c0 + (x1 c1 + x2 c2).
+* The `lsq` check builds `test/lsq.cpp` on nixpkgs' Eigen (3.4.1) twice,
+  with packets and with `EIGEN_DONT_VECTORIZE`, and compares, line by
+  line, 400,000 drawn cases a build (two seeds): matrices
   `[1 x x^2]` on grids, drawn, of rank 1 and 2, with zero columns, a
   zero reflector, subnormal squares and steps down to 2^-60 (where the
   pivots drop), and matrices of three drawn columns, free, nearly
   dependent and dependent; each line has the pivots, the three `tau`,
   R and the solution (for `fit`, also the standard deviation and the
   mean). 0 differences; the same lines from the Eigen 3.4.90 that
-  Spectra embeds, under GCC 15 at -O0. Of 43 planted mistakes 32 are
+  Spectra embeds, under GCC 15 at -O0 (20,000 cases a build). Of 43
+  mistakes planted in the build with packets 32 are
   caught; the 11 left change nothing a finite input can show (a sum of
   no terms, `<=` against `<` at an exact threshold, a zero's sign, a
   clamp or an update overwritten before its use) but one: the norm kept

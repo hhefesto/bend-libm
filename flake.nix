@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Delphi" "Float32" "Linear" "Lsq" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Delphi" "Float32" "Linear" "Build" "Lsq" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -236,16 +236,56 @@
 
         # Lsq.qr, Lsq.solve and Lsq.fit against Eigen's
         # ColPivHouseholderQR (test/lsq.cpp, the same drawn cases), built
-        # for x86-64 with SSE2 only and no contraction
+        # for x86-64 with no contraction: with SSE2's packets, and with
+        # EIGEN_DONT_VECTORIZE (Build.bend's two builds). The two seeds
+        # and the two builds run side by side.
         lsq = inSource "lsq" [ pkgs.clang ] ''
           (cd test && bend LsqTest.bend -o ../l)
-          clang++ -std=c++17 -O2 -ffp-contract=off -march=x86-64 -isystem ${pkgs.eigen}/include/eigen3 test/lsq.cpp -o e
+          clang++ -std=c++17 -O2 -ffp-contract=off -march=x86-64 -isystem ${pkgs.eigen}/include/eigen3 test/lsq.cpp -o e &
+          clang++ -std=c++17 -O2 -ffp-contract=off -march=x86-64 -DEIGEN_DONT_VECTORIZE -isystem ${pkgs.eigen}/include/eigen3 test/lsq.cpp -o es &
+          wait
           for seed in 4242 99; do
-            ./l 200000 $seed > bend.txt
-            ./e 200000 $seed > eigen.txt
-            cmp bend.txt eigen.txt
+            ./l 200000 $seed > bend.$seed.txt &
+            ./e 200000 $seed > eigen.$seed.txt &
+            ./l 200000 $seed scalar > bend.s.$seed.txt &
+            ./es 200000 $seed > eigen.s.$seed.txt &
           done
-          echo "lsq: $(wc -l < eigen.txt) cases a seed, 2 seeds, the same lines"
+          wait
+          for seed in 4242 99; do
+            cmp bend.$seed.txt eigen.$seed.txt
+            cmp bend.s.$seed.txt eigen.s.$seed.txt
+            ! cmp -s eigen.$seed.txt eigen.s.$seed.txt
+          done
+          echo "lsq: $(wc -l < eigen.99.txt) cases a seed, 2 seeds, 2 builds, the same lines"
+        '';
+
+        # Eigen3.eigen and QR3.solve against Eigen's ComplexEigenSolver
+        # and ColPivHouseholderQR on a Matrix3cd (test/eigen3.cpp, the
+        # same drawn cases), the two builds. nixpkgs' Eigen is 3.4.1,
+        # whose eigenvectors are normalized by stableNormalize():
+        # Eigen3 follows normalize(), as 3.4.0 and the 3.4.90 that
+        # Spectra embeds do, so here the eigenvalues and the solutions
+        # are compared (the line's fields 1 to 8 and 27 on); the
+        # eigenvectors were compared by hand against that 3.4.90.
+        eigen3 = inSource "eigen3" [ pkgs.clang ] ''
+          (cd test && bend Eigen3Test.bend -o ../t)
+          clang++ -std=c++17 -O2 -ffp-contract=off -march=x86-64 -isystem ${pkgs.eigen}/include/eigen3 test/eigen3.cpp -o e &
+          clang++ -std=c++17 -O2 -ffp-contract=off -march=x86-64 -DEIGEN_DONT_VECTORIZE -isystem ${pkgs.eigen}/include/eigen3 test/eigen3.cpp -o es &
+          wait
+          for seed in 4242 99; do
+            ./t 100000 $seed | cut -d' ' -f1-8,27- > bend.$seed.txt &
+            ./e 100000 $seed | cut -d' ' -f1-8,27- > eigen.$seed.txt &
+            ./t 100000 $seed scalar | cut -d' ' -f1-8,27- > bend.s.$seed.txt &
+            ./es 100000 $seed | cut -d' ' -f1-8,27- > eigen.s.$seed.txt &
+          done
+          wait
+          for seed in 4242 99; do
+            [ "$(wc -l < eigen.$seed.txt)" = 100000 ]
+            cmp bend.$seed.txt eigen.$seed.txt
+            cmp bend.s.$seed.txt eigen.s.$seed.txt
+            ! cmp -s eigen.$seed.txt eigen.s.$seed.txt
+          done
+          echo "eigen3: 100000 cases a seed, 2 seeds, 2 builds, the same eigenvalues and solutions"
         '';
       };
     };

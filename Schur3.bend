@@ -8,6 +8,7 @@ import Base
 import ./Fft.bend as F
 import ./Complex3.bend as C
 import ../bend-collections/src/math/f64.bend as D
+import ./Build.bend as B
 
 # Meaning: A = U T U* with U unitary, T upper triangular, up to
 # roundoff. Two Householders give a Hessenberg form. An implicit QR
@@ -36,9 +37,9 @@ def right(m: C.M, +h: C.House) -> C.M:
   +skip = C.is_zero(C.tau(h))
   C.M{right2(a, h, skip), right2(b, h, skip), right2(c, h, skip)}
 
-def hess.end(m: C.M, h: C.House) -> State:
+def hess.end(m: C.M, h: C.House, how: B.Build) -> State:
   C.M{a, b, C.V{x, +y, z}} = m
-  +k = C.house(y, F.zero(), F.zero())
+  +k = C.house(y, F.zero(), F.zero(), how)
   l : C.V = C.V{F.zero(), C.diag(k), F.mul(z, F.sub(C.one(), C.tau(k)))}
   +g = adj(k)
   t : C.M = C.M{C.last(g, a), C.last(g, b), C.last(g, l)}
@@ -49,15 +50,15 @@ def hess.end(m: C.M, h: C.House) -> State:
   u = C.tr(C.M{e1, C.last2(f, e2), C.last2(f, C.last(g, e3))})
   Form{t, u}
 
-def hess.cols(m: C.M) -> State:
+def hess.cols(m: C.M, +how: B.Build) -> State:
   C.M{C.V{x, y, z}, b, c} = m
-  +h = C.house(y, z, F.zero())
+  +h = C.house(y, z, F.zero(), how)
   first : C.V = C.V{x, C.diag(h), F.zero()}
   l = C.tr(C.M{first, C.last2(h, b), C.last2(h, c)})
-  hess.end(right(l, h), h)
+  hess.end(right(l, h), h, how)
 
-def hess(m: C.M) -> State:
-  hess.cols(C.tr(m))
+def hess(m: C.M, how: B.Build) -> State:
+  hess.cols(C.tr(m), how)
 
 # G = [ c conj(s); -s conj(c) ]. G* annihilates q.
 type Rot is Data:
@@ -195,7 +196,7 @@ def shift(+a: F.Z, +b: F.Z, +c: F.Z, +d: F.Z, prior: F.Z, exceptional: Bool) -> 
       C.real(D.add(D.abs(C.re(c)), D.abs(C.re(prior))))
     case False{}:
       +k = D.add(D.add(C.mag(a), C.mag(c)), D.add(C.mag(b), C.mag(d)))
-      roots(C.over(a, k), C.over(b, k), C.over(c, k), C.over(d, k), k)
+      roots(C.over.real(a, k), C.over.real(b, k), C.over.real(c, k), C.over.real(d, k), k)
 
 def negligible(a: F.Z, b: F.Z, c: F.Z) -> Bool:
   D.le(C.n1(c), D.mul(D.add(C.n1(a), C.n1(b)), C.eps()))
@@ -244,6 +245,6 @@ def iterate(fuel: Nat, iter: Nat, was: Bool, s: State, pair: Flags) -> Maybe<&2,
           +v = step(t, u, exc, a, b)
           iterate(n, j, a, v, flags(v))
 
-def schur(a: C.M) -> Maybe<&2, State>:
-  +s = hess(a)
+def schur(a: C.M, how: B.Build) -> Maybe<&2, State>:
+  +s = hess(a, how)
   iterate(90n, 0n, False{}, s, flags(s))
