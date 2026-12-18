@@ -358,12 +358,49 @@ and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
   and runs 15 numerical checks, including coefficient variances and an
   order-sensitive cancellation case. It does not prove numerical parity.
 
+`Lsq.bend` is Eigen's least squares on a real matrix of n rows (n >= 4)
+and three columns, bit for bit as Eigen 3.4 computes it built for x86-64
+with SSE2 only (packets of two doubles, no FMA, no fast-math):
+
+* `qr(a, b, c)` is `ColPivHouseholderQR` of the matrix whose columns are
+  `a`, `b` and `c` (a `Matrix<double, Dynamic, 3>`): the pivots by the
+  updated norms (the first of the greatest), LAPACK's norm downdate, the
+  reflectors (`tau`, the essential parts), R's upper triangle and the
+  nonzero pivots. `solve(qr, y)` is its `solve`: the basic solution on
+  the nonzero pivots, zero elsewhere.
+* `fit(xs, ys)` is the quadratic through n points as Spectra's
+  `polynomial_regression_2nd_degree` does it: `[1 x x^2]`'s QR solved for
+  `ys`, the standard deviation `sqrt(|y - X c|^2 / (n - 3))` and the
+  mean of `ys`; `None` for n <= 3.
+* What the vectorization fixes is in the sums: `psum` is Eigen's
+  `redux` order (packets of two from the first term on two
+  accumulators, the odd packet, low + high, the odd term), which
+  `squaredNorm`, `dot` and a reflector's `essential' * bottom` all
+  follow; `X * c` goes ((x0 c0) + x1 c1) + x2 c2 by packets of two rows
+  and x0 c0 + (x1 c1 + x2 c2) for an odd last row.
+* The `lsq` check builds `test/lsq.cpp` on nixpkgs' Eigen (3.4.1) and
+  compares, line by line, 400,000 drawn cases (two seeds): matrices
+  `[1 x x^2]` on grids, drawn, of rank 1 and 2, with zero columns, a
+  zero reflector, subnormal squares and steps down to 2^-60 (where the
+  pivots drop), and matrices of three drawn columns, free, nearly
+  dependent and dependent; each line has the pivots, the three `tau`,
+  R and the solution (for `fit`, also the standard deviation and the
+  mean). 0 differences; the same lines from the Eigen 3.4.90 that
+  Spectra embeds, under GCC 15 at -O0. Of 43 planted mistakes 32 are
+  caught; the 11 left change nothing a finite input can show (a sum of
+  no terms, `<=` against `<` at an exact threshold, a zero's sign, a
+  clamp or an update overwritten before its use) but one: the norm kept
+  at the last direct computation, which only moves the rank decision on
+  a knife edge no drawn case sits on.
+* The numbers are meant finite and far from overflow: a NaN comes out
+  as IEEE's canonical one, not with x86's payload (`Sse.bend`).
+
 ## License
 
-The four modules `Complex3`, `Schur3`, `Eigen3`, `QR3` use the
+The five modules `Complex3`, `Schur3`, `Eigen3`, `QR3`, `Lsq` use the
 [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/) as indicated
 in each file (Eigen's Householder, Jacobi, HessenbergDecomposition,
-ComplexSchur, ComplexEigenSolver and ColPivHouseholderQR). The remaining
+ComplexSchur, ComplexEigenSolver, ColPivHouseholderQR and Redux). The remaining
 library code is
 LGPL-2.1-or-later (`LICENSE`), as the glibc code it is a translation of
 (`e_exp.c` and `e_log.c` are Copyright (C) 2018-2025 Free Software

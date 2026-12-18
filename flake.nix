@@ -18,7 +18,7 @@
       lib = pkgs.lib;
       bend = bend-frp.packages.${system}.bend;
       deps = [ "collections" "json" ];
-      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Delphi" "Float32" "Linear" "tools/Table" ];
+      modules = [ "Hex" "Tab" "ExpTab" "Exp" "LogTab" "Log" "PowTab" "Pow" "SinTab" "Sin" "Log10Tab" "Log10" "AtanTab" "Atan" "ErfTab" "Erf" "Hypot" "Fft" "Complex3" "Schur3" "Eigen3" "QR3" "Spline" "Dec" "Scan" "Fmt" "Show" "Sse" "X87" "Delphi" "Float32" "Linear" "Lsq" "tools/Table" ];
       # the functions test/Test.bend compares with the machine's glibc
       functions = [ "exp" "log" "pow" "sin" "cos" "log10" "atan" "erf" "erfc" "hypot" "floor" "ceil" "trunc" "fmod" "sqrt" ];
       seeds = [ "12345" "777" "31337" ];
@@ -232,6 +232,20 @@
           ./linear-test
           wait "$p" || { cat kernel.log; exit 1; }
           grep -Fx 'ALL PROOFS CHECK' kernel.log
+        '';
+
+        # Lsq.qr, Lsq.solve and Lsq.fit against Eigen's
+        # ColPivHouseholderQR (test/lsq.cpp, the same drawn cases), built
+        # for x86-64 with SSE2 only and no contraction
+        lsq = inSource "lsq" [ pkgs.clang ] ''
+          (cd test && bend LsqTest.bend -o ../l)
+          clang++ -std=c++17 -O2 -ffp-contract=off -march=x86-64 -isystem ${pkgs.eigen}/include/eigen3 test/lsq.cpp -o e
+          for seed in 4242 99; do
+            ./l 200000 $seed > bend.txt
+            ./e 200000 $seed > eigen.txt
+            cmp bend.txt eigen.txt
+          done
+          echo "lsq: $(wc -l < eigen.txt) cases a seed, 2 seeds, the same lines"
         '';
       };
     };
