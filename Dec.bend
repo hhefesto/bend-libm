@@ -2,6 +2,7 @@ import Base
 import ../bend-collections/src/math/f64.bend as D
 import ../bend-json/Double.bend as DB
 import ./Hex.bend as H
+import ./Float32.bend as F3
 
 # Decimal text as binary64: the double nearest the number a text names
 # (ties to even), as glibc's strtod and GCC's constant folding make it (both
@@ -555,3 +556,150 @@ def atoi.blank(r: List<&2, U32> & Nat) -> U32:
 
 def atoi(cs: List<&2, U32>) -> U32:
   atoi.blank(blank(cs, 0n))
+
+# ---- strtof ----
+#
+#   strtof(cs)  Got{x, n}: glibc's strtof, the float as its exact double,
+#               the codes taken as strtod takes them: the decimal or
+#               hexadecimal number rounded once to binary32 (nearest, ties
+#               to even, subnormals, overflow to infinity). That is strtod's
+#               double rounded again (cvtsd2ss) except where the double is
+#               a midpoint of two floats and not the text's value (between
+#               two floats no other double lies, so only there can a second
+#               rounding go the wrong way): the text's exact value against
+#               the double (big naturals) picks the side. A NaN's chars set
+#               the low 22 bits of its payload (strtod's: the low 51), the
+#               quiet bit kept, as glibc's strtof_nan does.
+#   atoff(cs)   strtof(cs)'s number
+
+# a signed exponent: negative?, its magnitude
+type Pw is Data:
+  Pw{neg: Bool, mag: Nat}
+
+# a - b
+def pw.sub(+a: Nat, +b: Nat) -> Pw:
+  Bool.pick(Pw, Nat.is_ge(a, b), Pw{False{}, Nat.sub(a, b)}, Pw{True{}, Nat.sub(b, a)})
+
+def pw.pos(p: Pw) -> Nat:
+  match p:
+    case Pw{+neg, +mag}:
+      Bool.pick(Nat, neg, 0n, mag)
+
+def pw.negs(p: Pw) -> Nat:
+  match p:
+    case Pw{+neg, +mag}:
+      Bool.pick(Nat, neg, mag, 0n)
+
+# a - b, both signed
+def pw.minus(+a: Pw, +b: Pw) -> Pw:
+  pw.sub(Nat.add(pw.pos(a), pw.negs(b)), Nat.add(pw.negs(a), pw.pos(b)))
+
+# m 10^p10 2^p2, a text's magnitude exactly
+type Ex is Data:
+  Ex{m: List<&2, Nat>, p10: Pw, p2: Pw}
+
+def exact.scan(s: Scan) -> Ex:
+  match s:
+    case Scan{p, +m, nd, +frac, +eneg, +ev, ne}:
+      Ex{m, Bool.pick(Pw, eneg, Pw{True{}, Nat.add(ev, frac)}, pw.sub(ev, frac)), Pw{False{}, 0n}}
+
+def exact.dec(+cs: List<&2, U32>) -> Ex:
+  exact.scan(scan(take(cs, decimal.len(cs)), Scan{0, [], 0n, 0n, False{}, 0n, 0n}))
+
+# after 0x, as hex reads it
+def exact.hex(+cs: List<&2, U32>) -> Ex:
+  +d1 = run(1, cs)
+  +pt = U32.is_eq(at(cs, d1), 46)
+  +d2 = Bool.pick(Nat, pt, run(1, skip(cs, Nat.add(d1, 1n))), 0n)
+  +m = Nat.add(Nat.add(d1, d2), Bool.pick(Nat, pt, 1n, 0n))
+  +ex = take(skip(cs, m), exponent.len(112, skip(cs, m)))
+  +pmag = dec.nat(ex, 0n)
+  +p2 = Bool.pick(Pw, U32.is_eq(at(ex, 1n), 45), Pw{True{}, Nat.add(pmag, Nat.mul(4n, d2))}, pw.sub(pmag, Nat.mul(4n, d2)))
+  Ex{hex.nat(take(cs, m), []), Pw{False{}, 0n}, p2}
+
+# the number after the sign (a finite one, not 0)
+def exact.body(+cs: List<&2, U32>) -> Ex:
+  +hx = Bool.and(U32.is_eq(head(cs), 48), U32.is_eq(lower(at(cs, 1n)), 120))
+  +hn = Bool.pick(Nat, hx, run(1, skip(cs, 2n)), 0n)
+  +hd = Bool.pick(Nat, hx, Bool.pick(Nat, U32.is_eq(at(cs, Nat.add(2n, hn)), 46), run(1, skip(cs, Nat.add(3n, hn))), 0n), 0n)
+  DB.db.if(Ex, Bool.and(hx, Nat.is_gt(Nat.add(hn, hd), 0n)), v => exact.hex(skip(cs, 2n)), v => exact.dec(cs))
+
+def exact.signed(+cs: List<&2, U32>) -> Ex:
+  +s = Bool.or(U32.is_eq(head(cs), 45), U32.is_eq(head(cs), 43))
+  exact.body(skip(cs, Bool.pick(Nat, s, 1n, 0n)))
+
+def exact.blank(r: List<&2, U32> & Nat) -> Ex:
+  match r:
+    case (+cs, w):
+      exact.signed(cs)
+
+# |x| = q 2^e, x finite
+def bin.q(+hi: U32, +lo: U32) -> List<&2, Nat>:
+  +e = U32.and(U32.shrn(hi, 20n), 2047)
+  +f = U32.and(hi, 1048575)
+  +top = Bool.pick(U32, U32.is_eq(e, 0), f, U32.or(f, 1048576))
+  DB.db.n.add(DB.db.n.shl(DB.db.n.of(U32.to_nat(top)), 32n), DB.db.n.of(U32.to_nat(lo)), 0n)
+
+def bin.e(+hi: U32) -> Pw:
+  +e = U32.to_nat(U32.and(U32.shrn(hi, 20n), 2047))
+  Bool.pick(Pw, Nat.is_eq(e, 0n), Pw{True{}, 1074n}, pw.sub(e, 1075n))
+
+# a 10^p (a on the left when p is not negative, else b)
+def by10(+a: List<&2, Nat>, +b: List<&2, Nat>, p: Pw) -> List<&2, Nat> & List<&2, Nat>:
+  match p:
+    case Pw{+neg, +mag}:
+      Bool.pick(List<&2, Nat> & List<&2, Nat>, neg, (a, DB.db.n.mul(b, DB.db.n.pow10(mag))), (DB.db.n.mul(a, DB.db.n.pow10(mag)), b))
+
+def by2(r: List<&2, Nat> & List<&2, Nat>, p: Pw) -> U32:
+  match r p:
+    case (+a, +b) Pw{+neg, +mag}:
+      Bool.pick(U32, neg, DB.db.n.cmp(a, DB.db.n.shl(b, mag)), DB.db.n.cmp(DB.db.n.shl(a, mag), b))
+
+# the text's magnitude against |x|: 0 below, 1 equal, 2 above
+def exact.cmp(v: Ex, +x: D.F64) -> U32:
+  match v:
+    case Ex{+m, +p10, +p2}:
+      +hi = D.word_hi(x)
+      by2(by10(m, bin.q(hi, D.word_lo(x)), p10), pw.minus(p2, bin.e(hi)))
+
+# 2^128 - 2^103, the midpoint of FLT_MAX and 2^128 (cvtsd2ss: infinity)
+def f32.top(+x: D.F64) -> Bool:
+  +a = D.abs(x)
+  Bool.and(U32.is_eq(D.word_hi(a), 1206910975), U32.is_eq(D.word_lo(a), 4026531840))
+
+# x a midpoint: of f (x rounded) and the float returned
+def f32.other(+x: D.F64, +f: D.F64) -> Maybe<&2, D.F64>:
+  +x2 = D.add(x, x)
+  +h = D.sub(x2, f)
+  +mid = Bool.and(Bool.not(D.eq(h, f)), Bool.and(D.eq(F3.round(h), h), D.eq(D.add(f, h), x2)))
+  Bool.pick(Maybe<&2, D.F64>, f32.top(x), Some{F3.of_bits(U32.or(U32.and(F3.to_bits(x), 2147483648), 2139095039))}, Bool.pick(Maybe<&2, D.F64>, mid, Some{h}, None{}))
+
+def f32.side(+c: U32, +f: D.F64, +o: D.F64) -> D.F64:
+  +big = D.lt(D.abs(f), D.abs(o))
+  Bool.pick(D.F64, U32.is_eq(c, 1), f, Bool.pick(D.F64, U32.is_eq(c, 2), Bool.pick(D.F64, big, o, f), Bool.pick(D.F64, big, f, o)))
+
+def f32.pick(m: Maybe<&2, D.F64>, +cs: List<&2, U32>, +x: D.F64, +f: D.F64) -> D.F64:
+  match m:
+    case None{}:
+      f
+    case Some{+o}:
+      f32.side(exact.cmp(exact.blank(blank(cs, 0n)), x), f, o)
+
+# a NaN's sign and the low 22 bits of its payload, quiet
+def f32.nan(+x: D.F64) -> D.F64:
+  F3.of_bits(U32.or(U32.or(U32.and(D.word_hi(x), 2147483648), 2143289344), U32.and(D.word_lo(x), 4194303)))
+
+def f32.of(+cs: List<&2, U32>, +x: D.F64) -> D.F64:
+  +f = F3.round(x)
+  Bool.pick(D.F64, D.is_nan(x), f32.nan(x), f32.pick(f32.other(x, f), cs, x, f))
+
+def strtof.at(+cs: List<&2, U32>, r: Got) -> Got:
+  match r:
+    case Got{+x, +n}:
+      Got{f32.of(cs, x), n}
+
+def strtof(+cs: List<&2, U32>) -> Got:
+  strtof.at(cs, strtod(cs))
+
+def atoff(+cs: List<&2, U32>) -> D.F64:
+  atof.of(strtof(cs))

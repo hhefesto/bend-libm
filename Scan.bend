@@ -1,6 +1,7 @@
 import Base
 import ../bend-collections/src/math/f64.bend as D
 import ./Dec.bend as Dec
+import ../bend-json/Double.bend as DB
 
 # glibc's scanf conversion %lf on text in memory (sscanf), as glibc 2.42's
 # stdio-common/vfscanf-internal.c does it in the C locale:
@@ -240,3 +241,116 @@ def lfs.at(k: Nat, r: Lf, +cs: List<&2, U32>, +first: Bool) -> Lfs:
 # k conversions (k at least 1)
 def lfs(k: Nat, +cs: List<&2, U32>) -> Lfs:
   lfs.at(Nat.sub(k, 1n), lf(cs), cs, True{})
+
+# ---- %f ----
+#
+#   f(cs)       sscanf(cs, "%f", &f): as lf, the same run, given to strtof
+#               (Dec.strtof): Took{x, n} with x the float as its exact
+#               double
+#   fs(k, cs)   sscanf(cs, "%f %f ...", ...) with k conversions, as lfs
+
+def f.of(r: Lf, +cs: List<&2, U32>) -> Lf:
+  match r:
+    case Eof{}:
+      Eof{}
+    case Mismatch{}:
+      Mismatch{}
+    case Took{x, +n}:
+      Took{Dec.atoff(List.take(&2, U32, cs, n)), n}
+
+def f(+cs: List<&2, U32>) -> Lf:
+  f.of(lf(cs), cs)
+
+def one(single: Bool, +cs: List<&2, U32>) -> Lf:
+  match single:
+    case True{}:
+      f(cs)
+    case False{}:
+      lf(cs)
+
+def xs.at(k: Nat, +single: Bool, r: Lf, +cs: List<&2, U32>, +first: Bool) -> Lfs:
+  match k:
+    case 0n:
+      lfs.last(r, first)
+    case 1n+p:
+      match r:
+        case Eof{}:
+          Lfs{first, []}
+        case Mismatch{}:
+          Lfs{False{}, []}
+        case Took{+x, +n}:
+          +rest = List.drop(&2, U32, cs, n)
+          lfs.more(x, xs.at(p, single, one(single, rest), rest, False{}))
+
+def fs(k: Nat, +cs: List<&2, U32>) -> Lfs:
+  xs.at(Nat.sub(k, 1n), True{}, f(cs), cs, True{})
+
+# ---- %i ----
+#
+#   i(cs)       sscanf(cs, "%i", &n), as glibc's vfscanf reads an integer
+#               of base 0: white space, a sign, then "0x" (either case)
+#               for base 16, "0b" (either case, C23, glibc 2.38 on) for
+#               base 2, else a 0 for base 8, else base 10; then the digits
+#               of the base. No digit at all (a lone sign, nothing, a 0x or
+#               0b with no digit of its base after it: "0xg", "0b2"):
+#               Mismatch (Eof when only white space was there). The text
+#               read goes to strtol, saturating at LONG_MAX and LONG_MIN (a
+#               64-bit long), and the int keeps the low 32 bits: TookI{v,
+#               n} with v the int's bits
+
+type Ir is Data:
+  EofI{}
+  MismatchI{}
+  TookI{v: U32, n: Nat}
+
+def digit.of(+c: U32) -> U32:
+  +l = lower(c)
+  Bool.pick(U32, is.digit(c), U32.sub(c, 48), Bool.pick(U32, Bool.and(U32.is_le(97, l), U32.is_le(l, 122)), U32.sub(l, 87), 99))
+
+# the base's digits at the start of cs: (their values, held past 2^63,
+# how many)
+def i.digits(cs: List<&2, U32>, +b: Nat, +acc: List<&2, Nat>, +k: Nat) -> List<&2, Nat> & Nat:
+  match cs:
+    case Nil{}:
+      (acc, k)
+    case Con{+c, t}:
+      +d = U32.to_nat(digit.of(c))
+      +cap = DB.db.n.shl([1n], 63n)
+      +v = DB.db.n.addk(DB.db.n.mulk(acc, b), d)
+      Bool.pick(List<&2, Nat> & Nat, Nat.is_lt(d, b), i.digits(t, b, Bool.pick(List<&2, Nat>, U32.is_eq(DB.db.n.cmp(v, cap), 2), DB.db.n.addk(cap, 1n), v), Nat.add(k, 1n)), (acc, k))
+
+# the digits read (z: a 0 came first, x: then an x): what was taken
+def i.end(r: List<&2, Nat> & Nat, +w: Nat, +neg: Bool, +g: Nat, +z: Bool, +x: Bool) -> Ir:
+  match r:
+    case (+v, +k):
+      +pre = Nat.add(Bool.pick(Nat, z, 1n, 0n), Bool.pick(Nat, x, 1n, 0n))
+      Bool.pick(Ir, Bool.and(Bool.or(Bool.not(z), x), Nat.is_eq(k, 0n)), MismatchI{}, TookI{Dec.atoi.of(neg, v), Nat.add(Nat.add(w, g), Nat.add(pre, k))})
+
+def i.body(+w: Nat, +neg: Bool, +g: Nat, cs: List<&2, U32>) -> Ir:
+  match cs:
+    case Nil{}:
+      MismatchI{}
+    case Con{+c, +t}:
+      +z = U32.is_eq(c, 48)
+      +l = lower(Dec.head(t))
+      +hx = Bool.and(z, U32.is_eq(l, 120))
+      +bn = Bool.and(z, U32.is_eq(l, 98))
+      +x = Bool.or(hx, bn)
+      +rest = Bool.pick(List<&2, U32>, x, List.drop(&2, U32, t, 1n), Bool.pick(List<&2, U32>, z, t, Con{c, t}))
+      i.end(i.digits(rest, Bool.pick(Nat, hx, 16n, Bool.pick(Nat, bn, 2n, Bool.pick(Nat, z, 8n, 10n))), [], 0n), w, neg, g, z, x)
+
+def i.signed(+w: Nat, cs: List<&2, U32>) -> Ir:
+  match cs:
+    case Nil{}:
+      EofI{}
+    case Con{+c, +t}:
+      +s = Bool.or(U32.is_eq(c, 45), U32.is_eq(c, 43))
+      i.body(w, U32.is_eq(c, 45), Bool.pick(Nat, s, 1n, 0n), Bool.pick(List<&2, U32>, s, t, Con{c, t}))
+
+def i.blanked(r: List<&2, U32> & Nat) -> Ir:
+  match r:
+    case (+cs, +w):
+      i.signed(w, cs)
+
+def i(cs: List<&2, U32>) -> Ir:
+  i.blanked(Dec.blank(cs, 0n))

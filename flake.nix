@@ -199,6 +199,13 @@
           ./s 200000 4242
         '';
 
+        # Dec.strtof, Scan.f and Scan.i against the machine's strtof,
+        # sscanf "%f%n" and "%i%n", with texts at float midpoints
+        scanf = inSource "scanf" [ pkgs.clang ] ''
+          (cd test && bend ScanFTest.bend -o ../s)
+          ./s 20000 4242
+        '';
+
         # X87.div against the machine's long double division stored in a
         # double (fdivp, then fstpl)
         x87 = inSource "x87" [ pkgs.clang ] ''

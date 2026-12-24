@@ -121,6 +121,17 @@ the bits of a 32-bit int (strtol holds at `LONG_MAX` and `LONG_MIN`; the
 int keeps their low 32 bits). A C string ends at its NUL: cut a NUL and
 what follows before calling them.
 
+`Dec.strtof(cs)` is glibc's `strtof`: the same text, rounded once to
+binary32 (nearest, ties to even, subnormals, overflow to infinity), the
+float answered as its exact double. It is strtod's double rounded again
+(`Float32.round`, cvtsd2ss) except where that double is a midpoint of
+two floats and not the text's value: no other double lies between two
+floats, so only there can the second rounding go the wrong way, and there
+the text's exact value is set against the double on big naturals to pick
+the side (2^128 - 2^103, the midpoint of `FLT_MAX` and 2^128, included).
+A NaN's chars set the low 22 bits of its payload, as glibc's
+`strtof_nan` does. `Dec.atoff(cs)` is the number.
+
 `Scan.bend` is glibc 2.42's `sscanf` conversion `%lf`, which is not
 `strtod`: after white space and a sign it takes `nan` with an optional
 `(chars)`, `inf` or `infinity`, or the longest run that keeps the shape
@@ -132,7 +143,14 @@ the run to `Dec.strtod`, failing only when it reads nothing (`0x.` reads
 0 and takes 3 codes; glibc 2.44 fails it). `Scan.lf(cs)` is `Eof`,
 `Mismatch` or `Took{x, n}` (n: the codes taken, white space included);
 `Scan.lfs(k, cs)` is `sscanf(cs, "%lf %lf ...")` with k conversions: the
-numbers read, and whether it answers EOF.
+numbers read, and whether it answers EOF. `Scan.f(cs)` and `Scan.fs(k,
+cs)` are `%f`: the same run given to `Dec.strtof`. `Scan.i(cs)` is `%i`
+into an int: white space, a sign, then `0x` for base 16, `0b` for base 2
+(C23, glibc 2.38 on), a leading 0 for base 8, else base 10, and the
+digits of the base; no digit (a lone sign, `0x` or `0b` with none of
+its digits after it) fails; the text goes to strtol (held at `LONG_MAX`
+and `LONG_MIN`) and the int keeps the low 32 bits: `EofI`, `MismatchI`
+or `TookI{v, n}`.
 
 `Fmt.bend` writes a double as `printf`'s `%e`, `%f` and `%g` (and `%E`,
 `%F`, `%G`) do, with the flags `- + space # 0`, a width and a precision:
@@ -254,6 +272,17 @@ its nixpkgs' glibc (2.42):
   made of; `%lf%n`'s answer, codes taken and bits, and `%lf %lf`'s answer
   and both numbers, must agree (0 differences on glibc 2.42; a later
   glibc, which fails `0x.`, has those texts left out and says so).
+- **scanf**: `test/ScanFTest.bend` against the machine's `strtof`,
+  `sscanf "%f%n"` and `sscanf "%i%n"` (`test/sscanff.c`): 146 odd texts
+  (ScanTest's, ints and longs at and past their ends, `0x`, `0b` and
+  octal with and without digits, the float midpoints at the range's ends:
+  2^128 - 2^103 and 2^-150, exactly, above, below), then rounds of a
+  drawn text and a drawn float's midpoint with its neighbour written
+  exactly in decimal and in hexadecimal, a little above and a little
+  below (where a second rounding of strtod's double would go wrong):
+  strtof's float and codes taken, `%f`'s answer, codes and float, `%i`'s
+  answer, codes and int must agree (eight seeds' 20,000 rounds, 1,120,000
+  texts, 0 differences on glibc 2.42). `Scan.fs` is not checked apart.
 - **fmt**: `test/FmtTest.bend` against the machine's `snprintf`
   (`test/snprintf.c`): 26 directives on 46 values (zeros, ties, carries,
   the edges of `%g`'s styles, infinities and NaNs of both signs, the
