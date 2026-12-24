@@ -206,7 +206,7 @@
           ./x 200000 4242
         '';
 
-        # Delphi.float.to.str and Delphi.format.float against the same
+        # Delphi.float.to.str(.f) and Delphi.format.float(.e) against the same
         # rule written in C on glibc's digits (test/delphi.c)
         delphi = inSource "delphi" [ pkgs.clang ] ''
           (cd test && bend DelphiTest.bend -o ../d)

@@ -1,7 +1,9 @@
 // The rule Delphi.bend takes for Delphi's FloatToDecimal, written again in
 // C on glibc's digits, for the tests: Machine.delphi(mode, hi, lo) answers
-// the text of the double with those bits, mode 0 as FloatToStr and mode d
-// (1 and up) as FormatFloat under "0." and d times "#". It is the rule a
+// the text of the double with those bits, mode 0 as FloatToStr, mode d
+// (1 to 99) as FormatFloat under "0." and d times "#", mode 100 + p as
+// FloatToStrF's ffGeneral with p digits and mode 200 + d as FormatFloat
+// under "0.", d times "0" and "E+0". It is the rule a
 // second time, not Delphi's RTL (which was not at hand): the test says the
 // Bend and the C agree, digit for digit.
 
@@ -71,8 +73,43 @@ static void delphi_general(char* out, const DelphiDec* r) {
   } else delphi_fixed(out, r);
 }
 
+// ffGeneral with p digits (FloatToStr's style at p digits)
+static void delphi_general_p(char* out, const DelphiDec* r, int p) {
+  if (r->kind == 2) { strcpy(out, "NAN"); return; }
+  if (r->kind == 1) { strcpy(out, r->neg ? "-INF" : "INF"); return; }
+  if (r->n == 0) { strcpy(out, "0"); return; }
+  strcpy(out, r->neg ? "-" : "");
+  if (r->exp > p || r->exp < -3) {
+    strncat(out, r->digits, 1);
+    if (r->n > 1) { strcat(out, "."); strcat(out, r->digits + 1); }
+    int e = r->exp - 1;
+    char t[16];
+    snprintf(t, sizeof t, e < 0 ? "E-%d" : "E%d", e < 0 ? -e : e);
+    strcat(out, t);
+  } else delphi_fixed(out, r);
+}
+
+// FormatFloat("0." d times "0" "E+0"): d + 1 digits, the zeros kept, the
+// exponent signed
+static void delphi_sci(char* out, double v, int d) {
+  if (!isfinite(v)) { DelphiDec g = delphi_dec(v, 15, 9999); delphi_general(out, &g); return; }
+  DelphiDec r = delphi_dec(v, d + 1, 9999);
+  strcpy(out, r.n && r.neg ? "-" : "");
+  char m[24];
+  for (int i = 0; i <= d; i++) m[i] = i < r.n ? r.digits[i] : '0';
+  m[d + 1] = 0;
+  strncat(out, m, 1);
+  if (d > 0) { strcat(out, "."); strcat(out, m + 1); }
+  int e = r.n ? r.exp - 1 : 0;
+  char t[16];
+  snprintf(t, sizeof t, e < 0 ? "E-%d" : "E+%d", e < 0 ? -e : e);
+  strcat(out, t);
+}
+
 static void delphi_text(char* out, int mode, double v) {
   if (mode == 0) { DelphiDec r = delphi_dec(v, 15, 9999); delphi_general(out, &r); return; }
+  if (mode >= 200) { delphi_sci(out, v, mode - 200); return; }
+  if (mode > 100) { DelphiDec r = delphi_dec(v, mode - 100, 9999); delphi_general_p(out, &r, mode - 100); return; }
   DelphiDec r = delphi_dec(v, 15, mode);
   if (r.kind || r.exp > 18) { DelphiDec g = delphi_dec(v, 15, 9999); delphi_general(out, &g); return; }
   if (r.n == 0) { strcpy(out, "0"); return; }

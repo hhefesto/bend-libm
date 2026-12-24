@@ -37,9 +37,28 @@ def bit(+r: U32, +k: Nat) -> Bool:
 def pick(+b: Bool, s: String) -> String:
   Bool.pick(String, b, s, "")
 
-# mode 0: FloatToStr; d from 1: FormatFloat of "0." and d times "#"
+# mode 0: FloatToStr; d from 1 to 99: FormatFloat of "0." and d times
+# "#"; 100 + p: FloatToStrF's ffGeneral with p digits; 200 + d:
+# FormatFloat of "0.", d times "0" and "E+0"
+# (a match, not Bool.pick: Bool.pick takes both branches, and a mode
+# below 200 less 200 is a huge number of zeros)
+def mine.by(+kind: U32, +mode: U32, +x: D.F64) -> List<&2, U32>:
+  match kind:
+    case 0:
+      Dp.float.to.str(x)
+    case 1:
+      Dp.format.float(U32.to_nat(mode), x)
+    case 2:
+      Dp.float.to.str.f(U32.to_nat(U32.sub(mode, 100)), x)
+    case _:
+      Dp.format.float.e(U32.to_nat(U32.sub(mode, 200)), x)
+
+def mine.cs(+mode: U32, +x: D.F64) -> List<&2, U32>:
+  +kind = Bool.pick(U32, U32.is_eq(mode, 0), 0, Bool.pick(U32, U32.is_le(200, mode), 3, Bool.pick(U32, U32.is_lt(100, mode), 2, 1)))
+  mine.by(kind, mode, x)
+
 def mine(+mode: U32, +x: D.F64) -> String:
-  Fmt.string(Bool.pick(List<&2, U32>, U32.is_eq(mode, 0), Dp.float.to.str(x), Dp.format.float(U32.to_nat(mode), x)))
+  Fmt.string(mine.cs(mode, x))
 
 # ---- doubles ----
 
@@ -103,7 +122,16 @@ def known() -> List<&2, Known>:
    Known{3, "1.5e18", "1.5E18"}, Known{3, "1e20", "1E20"}, Known{3, "123456789012345678", "123456789012346000"},
    Known{4, "0.03125", "0.0313"}, Known{4, "-0.123456", "-0.1235"}, Known{4, "12345.67895", "12345.6789"}, Known{4, "12345.67896", "12345.679"},
    Known{4, "0.00005", "0.0001"}, Known{4, "0.00004999", "0"}, Known{4, "2", "2"}, Known{4, "nan", "NAN"},
-   Known{1, "0.25", "0.3"}, Known{1, "0.05", "0.1"}, Known{1, "0.04", "0"}, Known{6, "1e-7", "0"}, Known{6, "0.00000051", "0.000001"}, Known{6, "0.0000005", "0"}]
+   Known{1, "0.25", "0.3"}, Known{1, "0.05", "0.1"}, Known{1, "0.04", "0"}, Known{6, "1e-7", "0"}, Known{6, "0.00000051", "0.000001"}, Known{6, "0.0000005", "0"},
+   Known{108, "1385.25", "1385.25"}, Known{108, "-3.5", "-3.5"}, Known{108, "0", "0"}, Known{108, "-0", "0"},
+   Known{108, "1234.567891", "1234.5679"}, Known{108, "12345678.5", "12345679"}, Known{108, "99999999", "99999999"},
+   Known{108, "99999999.5", "1E8"}, Known{108, "100000000", "1E8"}, Known{108, "123456789", "1.2345679E8"},
+   Known{108, "0.0001", "0.0001"}, Known{108, "0.00001234", "1.234E-5"}, Known{108, "0.1", "0.1"}, Known{108, "1.00000006", "1.0000001"},
+   Known{108, "nan", "NAN"}, Known{108, "-inf", "-INF"},
+   Known{206, "0", "0.000000E+0"}, Known{206, "-0", "0.000000E+0"}, Known{206, "2", "2.000000E+0"}, Known{206, "-0.001357012", "-1.357012E-3"},
+   Known{206, "1e10", "1.000000E+10"}, Known{206, "-1e10", "-1.000000E+10"}, Known{206, "1.23456751", "1.234568E+0"}, Known{206, "9.99999951", "1.000000E+1"},
+   Known{206, "123456789", "1.234568E+8"}, Known{206, "1e-300", "1.000000E-300"}, Known{206, "0.5", "5.000000E-1"}, Known{206, "inf", "INF"},
+   Known{200, "3.7", "4E+0"}, Known{201, "0.25", "2.5E-1"}]
 
 def hand.go(ks: List<&2, Known>, +fails: Nat) -> IO(Nat):
   match ks:
@@ -122,7 +150,7 @@ def values() -> List<&2, String>:
   ["0", "-0", "1", "-1", "0.5", "1.5", "2.5", "0.125", "0.375", "9.5", "99.5", "999999.5", "9999995", "0.0001", "0.00001", "0.000099999995", "0.00009999995", "123456", "1234567", "999999", "9999999", "1e100", "1e-100", "1e15", "1e14", "999999999999999", "9999999999999995", "1e18", "9.99999999999999e17", "1e19", "1e-5", "9.9999999999999995e-6", "1e-4", "4.9e-324", "1.7976931348623157e308", "2.2250738585072014e-308", "0.1", "0.2", "0.3", "0.7", "3.3000000000000003", "14.9997", "15", "0.0005", "0.00049999", "1.0005", "2.0005", "nan", "inf", "-inf"]
 
 def modes() -> List<&2, U32>:
-  [0, 1, 2, 3, 4, 5, 6]
+  [0, 1, 2, 3, 4, 5, 6, 101, 108, 115, 200, 203, 206]
 
 def report(+mode: U32, +x: D.F64, +got: String, +theirs: String, +fails: Nat, ok: Bool) -> IO(Nat):
   match ok:
@@ -158,6 +186,13 @@ def fixed(ms: List<&2, U32>, +fails: Nat) -> IO(Nat):
         r : Nat <- fixed.v(m, values(), fails)
         fixed(t, r)
 
+# a mode drawn: FloatToStr and FormatFloat of 1 to 6 decimals, ffGeneral
+# of 1 to 15 digits, the scientific FormatFloat of 0 to 14 decimals
+def mode.of(+r: U32) -> U32:
+  +k = U32.mod(r, 3)
+  +q = U32.div(r, 3)
+  Bool.pick(U32, U32.is_eq(k, 0), U32.mod(q, 7), Bool.pick(U32, U32.is_eq(k, 1), U32.add(101, U32.mod(q, 15)), U32.add(200, U32.mod(q, 15))))
+
 def run(n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
   match n:
     case 0n:
@@ -168,7 +203,7 @@ def run(n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
       +s3 = next(s2)
       +s4 = next(s3)
       do IO<Nat>:
-        r : Nat <- one(U32.mod(s1, 7), double(U32.mod(s2, 4), s3, s4), fails)
+        r : Nat <- one(mode.of(s1), double(U32.mod(s2, 4), s3, s4), fails)
         run(p, s4, r)
 
 def nat(s: String) -> Nat:

@@ -4,14 +4,17 @@ import ./Fmt.bend as F
 import ./Hex.bend as H
 
 # A binary64 as Delphi's SysUtils writes it (C++Builder's VCL): FloatToStr,
-# and FormatFloat under a format of one digit, a point and optional
-# decimals ("0.#", "0.###", "0.####"), as character codes.
+# FloatToStrF's ffGeneral, and FormatFloat under a format of one digit, a
+# point and optional decimals ("0.#", "0.###", "0.####") or a scientific
+# one ("0.000000E+0"), as character codes.
 #
 #   float.to.str(x)      FloatToStr(x): FloatToStrF(x, ffGeneral, 15, 0)
+#   float.to.str.f(p, x) FloatToStrF(x, ffGeneral, p, 0)
 #   format.float(d, x)   FormatFloat("0." followed by d times "#", x)
+#   format.float.e(d, x) FormatFloat("0." followed by d times "0", "E+0", x)
 #   decimal(x, p, d)     FloatToDecimal(x, p, d), x finite and not 0
 #
-# Both stand on FloatToDecimal, taken here as: the value's 18 significant
+# All stand on FloatToDecimal, taken here as: the value's 18 significant
 # digits, then rounded half up (on the digits, away from zero) at the
 # precision's digit or at the last decimal asked, whichever comes first,
 # and the zeros at the end cut. The RTL scales the value to an 18-digit
@@ -32,7 +35,13 @@ import ./Hex.bend as H
 #   * FormatFloat shows 15 digits at most too, a 0 before the point when
 #     the value is below 1, the point only with decimals after it, and from
 #     1E18 up what FloatToStr shows;
-#   * NAN, INF and -INF (FloatToStr's, in both).
+#   * FloatToStrF's ffGeneral with p digits is FloatToStr's style at p
+#     digits: scientific when the digits before the point would be more
+#     than p (from 1E8 up for 8) or below 0.0001;
+#   * the scientific FormatFloat rounds to d + 1 digits, keeps the d
+#     decimals' zeros and signs the exponent always: 1.357012E-3,
+#     2.000000E+0, -1.000000E+10, and 0 is 0.000000E+0;
+#   * NAN, INF and -INF (FloatToStr's, in all).
 #
 # The decimal separator is the point (the C locale's; Delphi takes it from
 # Windows' regional settings).
@@ -133,17 +142,51 @@ def sign(neg: Bool) -> List<&2, U32>:
     case False{}:
       []
 
-# ffGeneral with 15 digits
-def general(r: Rec) -> List<&2, U32>:
+# ffGeneral with p digits: scientific when the digits before the point
+# would be more than p, or the value is below 0.0001
+def general.p(r: Rec, +p: Nat) -> List<&2, U32>:
   match r:
     case Rec{+neg, +exp, +ds}:
-      +sci = Bool.or(Nat.is_lt(Nat.add(Z(), 15n), exp), Nat.is_lt(Nat.add(exp, 3n), Z()))
+      +sci = Bool.or(Nat.is_lt(Nat.add(Z(), p), exp), Nat.is_lt(Nat.add(exp, 3n), Z()))
       Bool.pick(List<&2, U32>, empty(ds), [48], F.cat(sign(neg), Bool.pick(List<&2, U32>, sci, scientific(exp, ds), fixed(exp, ds))))
+
+# ffGeneral with 15 digits
+def general(r: Rec) -> List<&2, U32>:
+  general.p(r, 15n)
 
 def float.to.str(+x: D.F64) -> List<&2, U32>:
   Bool.pick(List<&2, U32>, D.is_nan(x), H.codes("NAN"),
     Bool.pick(List<&2, U32>, D.is_inf(x), H.codes(Bool.pick(String, D.signbit(x), "-INF", "INF")),
       Bool.pick(List<&2, U32>, D.is_zero(x), [48], general(decimal(x, 15n, 9999n)))))
+
+# FloatToStrF(x, ffGeneral, p, 0), p from 1 to 15
+def float.to.str.f(+p: Nat, +x: D.F64) -> List<&2, U32>:
+  Bool.pick(List<&2, U32>, Bool.not(D.is_finite(x)), float.to.str(x),
+    Bool.pick(List<&2, U32>, D.is_zero(x), [48], general.p(decimal(x, p, 9999n), p)))
+
+# d.ddd (d decimals, the zeros kept; no point when d is 0), E, the
+# exponent's sign and its digits (one at least)
+def sci.text(+neg: Bool, +exp: Nat, +ds: List<&2, U32>, +d: Nat) -> List<&2, U32>:
+  +n = Nat.add(d, 1n)
+  +all = F.cat(List.take(&2, U32, ds, n), F.zeros(Nat.sub(n, List.length(&2, U32, ds))))
+  +one = Nat.add(Z(), 1n)
+  +eneg = Nat.is_lt(exp, one)
+  +mag = Bool.pick(Nat, eneg, Nat.sub(one, exp), Nat.sub(exp, one))
+  F.cat(sign(neg), F.cat(F.lead(all, d, False{}), Con{69, Con{Bool.pick(U32, eneg, 45, 43), H.codes(Nat.show(mag))}}))
+
+def format.e.rec(r: Rec, +d: Nat) -> List<&2, U32>:
+  match r:
+    case Rec{+neg, +exp, +ds}:
+      Bool.pick(List<&2, U32>, empty(ds), sci.text(False{}, Nat.add(Z(), 1n), [], d), sci.text(neg, exp, ds, d))
+
+# FormatFloat("0." followed by d times "0" and "E+0", x) (d from 0 to
+# 14; "0E+0" when d is 0): FloatToDecimal at d + 1 digits, the mantissa
+# with all its d decimals, the exponent signed always; 0 (and a value
+# that rounds to no digit) is 0.000...E+0, without a sign; NAN and INF
+# as FloatToStr's
+def format.float.e(+d: Nat, +x: D.F64) -> List<&2, U32>:
+  Bool.pick(List<&2, U32>, Bool.not(D.is_finite(x)), float.to.str(x),
+    Bool.pick(List<&2, U32>, D.is_zero(x), format.e.rec(rec.zero(), d), format.e.rec(decimal(x, Nat.add(d, 1n), 9999n), d)))
 
 def format.rec(r: Rec, +x: D.F64) -> List<&2, U32>:
   match r:
