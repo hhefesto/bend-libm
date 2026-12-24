@@ -3,9 +3,10 @@
 // the text of the double with those bits, mode 0 as FloatToStr, mode d
 // (1 to 99) as FormatFloat under "0." and d times "#", mode 100 + p as
 // FloatToStrF's ffGeneral with p digits and mode 200 + d as FormatFloat
-// under "0.", d times "0" and "E+0". It is the rule a
-// second time, not Delphi's RTL (which was not at hand): the test says the
-// Bend and the C agree, digit for digit.
+// under "0.", d times "0" and "E+0" and mode 300 + d as FloatToStrF's
+// ffFixed with 15 digits and d decimals ("past" where it is not this
+// rule's). It is the rule a second time, not Delphi's RTL (which was
+// not at hand): the test says the Bend and the C agree, digit for digit.
 
 #include <math.h>
 #include <stdio.h>
@@ -106,8 +107,27 @@ static void delphi_sci(char* out, double v, int d) {
   strcat(out, t);
 }
 
+// FloatToStrF's ffFixed with 15 digits and d decimals: the digits before
+// the point (0 when none), the point and d decimals, the zeros kept; no
+// digit: 0.00..., without a sign; past 15 digits before the point "past"
+// (the RTL writes another format there, not this rule's)
+static void delphi_fixed_d(char* out, double v, int d) {
+  DelphiDec r = delphi_dec(v, 15, d);
+  if (r.kind) { DelphiDec g = delphi_dec(v, 15, 9999); delphi_general(out, &g); return; }
+  if (r.n > 0 && r.exp > 15) { strcpy(out, "past"); return; }
+  strcpy(out, r.n > 0 && r.neg ? "-" : "");
+  int w = r.n > 0 ? r.exp : 0;
+  if (w <= 0) strcat(out, "0");
+  else for (int i = 0; i < w; i++) strncat(out, i < r.n ? r.digits + i : "0", 1);
+  if (d > 0) {
+    strcat(out, ".");
+    for (int i = 0; i < d; i++) { int at = w + i; strncat(out, at >= 0 && at < r.n ? r.digits + at : "0", 1); }
+  }
+}
+
 static void delphi_text(char* out, int mode, double v) {
   if (mode == 0) { DelphiDec r = delphi_dec(v, 15, 9999); delphi_general(out, &r); return; }
+  if (mode >= 300) { delphi_fixed_d(out, v, mode - 300); return; }
   if (mode >= 200) { delphi_sci(out, v, mode - 200); return; }
   if (mode > 100) { DelphiDec r = delphi_dec(v, mode - 100, 9999); delphi_general_p(out, &r, mode - 100); return; }
   DelphiDec r = delphi_dec(v, 15, mode);

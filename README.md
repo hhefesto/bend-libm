@@ -196,7 +196,11 @@ zeros, the point only with a decimal after it), with `NAN`, `INF` and
 same style at p digits: scientific from 1E8 up for p = 8), and
 `Delphi.format.float.e(d, x)` is `FormatFloat` under `"0."`, d times `0`
 and `"E+0"` (d + 1 digits, the decimals' zeros kept, the exponent always
-signed: `-1.357012E-3`, `0.000000E+0`). They
+signed: `-1.357012E-3`, `0.000000E+0`).
+`Delphi.float.to.str.fixed(p, d, x)` is `FloatToStrF(x, ffFixed, p, d)`
+(the digits before the point, 0 when none, and d decimals with their
+zeros: `1385.13`, `0.00`) where `Delphi.fixed.fits(p, d, x)`: past p
+digits before the point the RTL writes another format. They
 stand on `Delphi.decimal` (FloatToDecimal): the value's 18 significant
 digits rounded half up on the digits at the precision or at the last
 decimal asked, so a tie at the cut goes away from zero
@@ -258,13 +262,14 @@ its nixpkgs' glibc (2.42):
   two whose last digit is a 5, decimal texts, powers of ten and their
   neighbours), compared text for text (400,000 by hand, 0 differences).
 - **delphi**: `test/DelphiTest.bend` against the same rule written in C
-  on glibc's digits (`test/delphi.c`): 85 texts by hand (FloatToStr's two
+  on glibc's digits (`test/delphi.c`): 104 texts by hand (FloatToStr's two
   styles and their edges, FormatFloat's cut and its ties, zero, the
-  signs, NAN and INF; ffGeneral at 8 digits and the scientific FormatFloat
-  at 6 decimals), 1,300 fixed values under FloatToStr, FormatFloat
-  of one to six decimals, ffGeneral of 1, 8 and 15 digits and the
-  scientific FormatFloat of 0, 3 and 6 decimals, then 200,000 drawn ones
-  (a mode of the four, any bit pattern, odd
+  signs, NAN and INF; ffGeneral at 8 digits, the scientific FormatFloat
+  at 6 decimals and ffFixed at 15 digits and 0, 2 and 6 decimals), 1,600
+  fixed values under FloatToStr, FormatFloat of one to six decimals,
+  ffGeneral of 1, 8 and 15 digits, the scientific FormatFloat of 0, 3 and
+  6 decimals and ffFixed of 0, 2 and 6, then 200,000 drawn ones
+  (a mode of the five, any bit pattern, odd
   integers over powers of two whose digits end in a 5, decimal texts,
   powers of ten and their neighbours), 0 differences. It does not say
   that Delphi's RTL gives these texts.

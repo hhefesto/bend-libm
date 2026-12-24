@@ -12,6 +12,8 @@ import ./Hex.bend as H
 #   float.to.str.f(p, x) FloatToStrF(x, ffGeneral, p, 0)
 #   format.float(d, x)   FormatFloat("0." followed by d times "#", x)
 #   format.float.e(d, x) FormatFloat("0." followed by d times "0", "E+0", x)
+#   float.to.str.fixed(p, d, x)  FloatToStrF(x, ffFixed, p, d), where
+#                        fixed.fits(p, d, x)
 #   decimal(x, p, d)     FloatToDecimal(x, p, d), x finite and not 0
 #
 # All stand on FloatToDecimal, taken here as: the value's 18 significant
@@ -163,6 +165,38 @@ def float.to.str(+x: D.F64) -> List<&2, U32>:
 def float.to.str.f(+p: Nat, +x: D.F64) -> List<&2, U32>:
   Bool.pick(List<&2, U32>, Bool.not(D.is_finite(x)), float.to.str(x),
     Bool.pick(List<&2, U32>, D.is_zero(x), [48], general.p(decimal(x, p, 9999n), p)))
+
+# ffFixed's text: the digits before the point (0 when none), then d
+# decimals, the zeros kept (no point when d is 0); no digit: 0.00...,
+# without a sign
+def fixed.d(r: Rec, +d: Nat) -> List<&2, U32>:
+  match r:
+    case Rec{+neg, +exp, +ds}:
+      +w = Nat.sub(exp, Z())
+      +int = Bool.pick(List<&2, U32>, Nat.is_eq(w, 0n), [48], F.cat(List.take(&2, U32, ds, w), F.zeros(Nat.sub(w, List.length(&2, U32, ds)))))
+      +frac = List.take(&2, U32, F.cat(F.cat(F.zeros(Nat.sub(Z(), exp)), List.drop(&2, U32, ds, w)), F.zeros(d)), d)
+      +body = F.cat(int, Bool.pick(List<&2, U32>, Nat.is_eq(d, 0n), [], Con{46, frac}))
+      Bool.pick(List<&2, U32>, empty(ds), F.cat([48], Bool.pick(List<&2, U32>, Nat.is_eq(d, 0n), [], Con{46, F.zeros(d)})), F.cat(sign(neg), body))
+
+def fixed.rec(+x: D.F64, +p: Nat, +d: Nat) -> Rec:
+  Bool.pick(Rec, D.is_zero(x), rec.zero(), decimal(x, p, d))
+
+# FloatToStrF(x, ffFixed, p, d), p from 1 to 15: FloatToDecimal(x, p, d),
+# the digits before the point and d decimals; NAN and INF as FloatToStr's.
+# Only where fixed.fits(p, d, x): past p digits before the point the RTL
+# writes another format, not this one
+def float.to.str.fixed(+p: Nat, +d: Nat, +x: D.F64) -> List<&2, U32>:
+  Bool.pick(List<&2, U32>, Bool.not(D.is_finite(x)), float.to.str(x), fixed.d(fixed.rec(x, p, d), d))
+
+def rec.fits(r: Rec, +p: Nat) -> Bool:
+  match r:
+    case Rec{neg, +exp, ds}:
+      Nat.is_le(exp, Nat.add(Z(), p))
+
+# whether ffFixed writes x as float.to.str.fixed does: not finite, or at
+# most p digits before the point
+def fixed.fits(+p: Nat, +d: Nat, +x: D.F64) -> Bool:
+  Bool.or(Bool.not(D.is_finite(x)), rec.fits(fixed.rec(x, p, d), p))
 
 # d.ddd (d decimals, the zeros kept; no point when d is 0), E, the
 # exponent's sign and its digits (one at least)

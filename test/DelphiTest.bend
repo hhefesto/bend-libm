@@ -39,7 +39,9 @@ def pick(+b: Bool, s: String) -> String:
 
 # mode 0: FloatToStr; d from 1 to 99: FormatFloat of "0." and d times
 # "#"; 100 + p: FloatToStrF's ffGeneral with p digits; 200 + d:
-# FormatFloat of "0.", d times "0" and "E+0"
+# FormatFloat of "0.", d times "0" and "E+0"; 300 + d: FloatToStrF's
+# ffFixed with 15 digits and d decimals ("past" where fixed.fits says it
+# is not that rule's)
 # (a match, not Bool.pick: Bool.pick takes both branches, and a mode
 # below 200 less 200 is a huge number of zeros)
 def mine.by(+kind: U32, +mode: U32, +x: D.F64) -> List<&2, U32>:
@@ -50,11 +52,14 @@ def mine.by(+kind: U32, +mode: U32, +x: D.F64) -> List<&2, U32>:
       Dp.format.float(U32.to_nat(mode), x)
     case 2:
       Dp.float.to.str.f(U32.to_nat(U32.sub(mode, 100)), x)
-    case _:
+    case 3:
       Dp.format.float.e(U32.to_nat(U32.sub(mode, 200)), x)
+    case _:
+      +d = U32.to_nat(U32.sub(mode, 300))
+      Bool.pick(List<&2, U32>, Dp.fixed.fits(15n, d, x), Dp.float.to.str.fixed(15n, d, x), H.codes("past"))
 
 def mine.cs(+mode: U32, +x: D.F64) -> List<&2, U32>:
-  +kind = Bool.pick(U32, U32.is_eq(mode, 0), 0, Bool.pick(U32, U32.is_le(200, mode), 3, Bool.pick(U32, U32.is_lt(100, mode), 2, 1)))
+  +kind = Bool.pick(U32, U32.is_eq(mode, 0), 0, Bool.pick(U32, U32.is_le(300, mode), 4, Bool.pick(U32, U32.is_le(200, mode), 3, Bool.pick(U32, U32.is_lt(100, mode), 2, 1))))
   mine.by(kind, mode, x)
 
 def mine(+mode: U32, +x: D.F64) -> String:
@@ -131,7 +136,12 @@ def known() -> List<&2, Known>:
    Known{206, "0", "0.000000E+0"}, Known{206, "-0", "0.000000E+0"}, Known{206, "2", "2.000000E+0"}, Known{206, "-0.001357012", "-1.357012E-3"},
    Known{206, "1e10", "1.000000E+10"}, Known{206, "-1e10", "-1.000000E+10"}, Known{206, "1.23456751", "1.234568E+0"}, Known{206, "9.99999951", "1.000000E+1"},
    Known{206, "123456789", "1.234568E+8"}, Known{206, "1e-300", "1.000000E-300"}, Known{206, "0.5", "5.000000E-1"}, Known{206, "inf", "INF"},
-   Known{200, "3.7", "4E+0"}, Known{201, "0.25", "2.5E-1"}]
+   Known{200, "3.7", "4E+0"}, Known{201, "0.25", "2.5E-1"},
+   Known{302, "1385.125", "1385.13"}, Known{302, "1395.555", "1395.56"}, Known{302, "1000", "1000.00"}, Known{302, "0", "0.00"},
+   Known{302, "-0", "0.00"}, Known{302, "-0.004", "0.00"}, Known{302, "-0.005", "-0.01"}, Known{302, "0.05", "0.05"},
+   Known{302, "1234.56789", "1234.57"}, Known{302, "123456789012345", "123456789012345.00"}, Known{302, "999999999999999.9", "past"},
+   Known{302, "1234567890123456", "past"}, Known{302, "1e20", "past"}, Known{302, "2e12", "2000000000000.00"}, Known{302, "-inf", "-INF"},
+   Known{300, "2.5", "3"}, Known{300, "0.4", "0"}, Known{306, "3.14159265", "3.141593"}, Known{306, "1e-7", "0.000000"}]
 
 def hand.go(ks: List<&2, Known>, +fails: Nat) -> IO(Nat):
   match ks:
@@ -150,7 +160,7 @@ def values() -> List<&2, String>:
   ["0", "-0", "1", "-1", "0.5", "1.5", "2.5", "0.125", "0.375", "9.5", "99.5", "999999.5", "9999995", "0.0001", "0.00001", "0.000099999995", "0.00009999995", "123456", "1234567", "999999", "9999999", "1e100", "1e-100", "1e15", "1e14", "999999999999999", "9999999999999995", "1e18", "9.99999999999999e17", "1e19", "1e-5", "9.9999999999999995e-6", "1e-4", "4.9e-324", "1.7976931348623157e308", "2.2250738585072014e-308", "0.1", "0.2", "0.3", "0.7", "3.3000000000000003", "14.9997", "15", "0.0005", "0.00049999", "1.0005", "2.0005", "nan", "inf", "-inf"]
 
 def modes() -> List<&2, U32>:
-  [0, 1, 2, 3, 4, 5, 6, 101, 108, 115, 200, 203, 206]
+  [0, 1, 2, 3, 4, 5, 6, 101, 108, 115, 200, 203, 206, 300, 302, 306]
 
 def report(+mode: U32, +x: D.F64, +got: String, +theirs: String, +fails: Nat, ok: Bool) -> IO(Nat):
   match ok:
@@ -187,11 +197,12 @@ def fixed(ms: List<&2, U32>, +fails: Nat) -> IO(Nat):
         fixed(t, r)
 
 # a mode drawn: FloatToStr and FormatFloat of 1 to 6 decimals, ffGeneral
-# of 1 to 15 digits, the scientific FormatFloat of 0 to 14 decimals
+# of 1 to 15 digits, the scientific FormatFloat of 0 to 14 decimals,
+# ffFixed of 0 to 6 decimals
 def mode.of(+r: U32) -> U32:
-  +k = U32.mod(r, 3)
-  +q = U32.div(r, 3)
-  Bool.pick(U32, U32.is_eq(k, 0), U32.mod(q, 7), Bool.pick(U32, U32.is_eq(k, 1), U32.add(101, U32.mod(q, 15)), U32.add(200, U32.mod(q, 15))))
+  +k = U32.mod(r, 4)
+  +q = U32.div(r, 4)
+  Bool.pick(U32, U32.is_eq(k, 0), U32.mod(q, 7), Bool.pick(U32, U32.is_eq(k, 1), U32.add(101, U32.mod(q, 15)), Bool.pick(U32, U32.is_eq(k, 2), U32.add(200, U32.mod(q, 15)), U32.add(300, U32.mod(q, 7)))))
 
 def run(n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
   match n:
