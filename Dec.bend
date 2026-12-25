@@ -137,14 +137,105 @@ def small.far(+neg: Bool, +m: List<&2, Nat>, +u: Nat, far: Bool) -> D.F64:
 def small(+neg: Bool, +m: List<&2, Nat>, +u: Nat) -> D.F64:
   small.far(neg, m, u, Nat.is_gt(u, Nat.add(DB.db.n.bits(m), 330n)))
 
+# ---- the short way ----
+#
+# m below 2^54 (53 bits at most) and 10^k for k at most 22 are doubles
+# exactly, so one IEEE multiplication or division of the two is m 10^t
+# rounded once, to nearest even: the double the long way finds (Clinger's
+# fast path). Most texts a program reads ("280.25", "1e-3") go this way,
+# on D's arithmetic instead of big naturals.
+
+# 10^k for k at most 22, exactly (5^22 is below 2^53)
+def ten(+k: U32) -> D.F64:
+  match k:
+    case 0:
+      D.of_bits(1072693248, 0)
+    case 1:
+      D.of_bits(1076101120, 0)
+    case 2:
+      D.of_bits(1079574528, 0)
+    case 3:
+      D.of_bits(1083129856, 0)
+    case 4:
+      D.of_bits(1086556160, 0)
+    case 5:
+      D.of_bits(1090021888, 0)
+    case 6:
+      D.of_bits(1093567616, 0)
+    case 7:
+      D.of_bits(1097011920, 0)
+    case 8:
+      D.of_bits(1100470148, 0)
+    case 9:
+      D.of_bits(1104006501, 0)
+    case 10:
+      D.of_bits(1107468383, 536870912)
+    case 11:
+      D.of_bits(1110919286, 3892314112)
+    case 12:
+      D.of_bits(1114446484, 2717908992)
+    case 13:
+      D.of_bits(1117925532, 3846176768)
+    case 14:
+      D.of_bits(1121369284, 512753664)
+    case 15:
+      D.of_bits(1124887541, 640942080)
+    case 16:
+      D.of_bits(1128383353, 937459712)
+    case 17:
+      D.of_bits(1131820119, 2245566464)
+    case 18:
+      D.of_bits(1135329645, 1733216256)
+    case 19:
+      D.of_bits(1138841828, 1620131072)
+    case 20:
+      D.of_bits(1142271773, 2025163840)
+    case 21:
+      D.of_bits(1145772772, 3605196624)
+    case _:
+      D.of_bits(1149300943, 105764242)
+
+# m (53 bits at most) as a double, exactly: its high word 2^32 plus its
+# low word (the high one is below 2^21)
+def short(+m: List<&2, Nat>) -> D.F64:
+  D.add(D.mul(D.of_u32(low(drop2(m))), D.of_bits(1106247680, 0)), D.of_u32(low(m)))
+
+def signed(+neg: Bool, +x: D.F64) -> D.F64:
+  match neg:
+    case True{}:
+      D.neg(x)
+    case False{}:
+      x
+
+# m 10^t, t at least 0
+def big.short(+neg: Bool, +m: List<&2, Nat>, +t: Nat, fast: Bool) -> D.F64:
+  match fast:
+    case True{}:
+      signed(neg, D.mul(short(m), ten(U32.from_nat(t))))
+    case False{}:
+      big(neg, m, t)
+
+# m / 10^u, u at least 1
+def small.short(+neg: Bool, +m: List<&2, Nat>, +u: Nat, fast: Bool) -> D.F64:
+  match fast:
+    case True{}:
+      signed(neg, D.div(short(m), ten(U32.from_nat(u))))
+    case False{}:
+      small(neg, m, u)
+
+def fits(+m: List<&2, Nat>, +k: Nat) -> Bool:
+  Bool.and(Nat.is_le(DB.db.n.bits(m), 53n), Nat.is_le(k, 22n))
+
 def value.at(+neg: Bool, +m: List<&2, Nat>, +frac: Nat, +eneg: Bool, +ev: Nat, zero: Bool, up: Bool) -> D.F64:
   match zero up:
     case True{} _:
       D.zero(neg)
     case False{} True{}:
-      big(neg, m, Nat.sub(ev, frac))
+      +t = Nat.sub(ev, frac)
+      big.short(neg, m, t, fits(m, t))
     case False{} False{}:
-      small(neg, m, Bool.pick(Nat, eneg, Nat.add(ev, frac), Nat.sub(frac, ev)))
+      +u = Bool.pick(Nat, eneg, Nat.add(ev, frac), Nat.sub(frac, ev))
+      small.short(neg, m, u, fits(m, u))
 
 # (-1)^neg m 10^(+-ev - frac)
 def value(+neg: Bool, +m: List<&2, Nat>, +frac: Nat, +eneg: Bool, +ev: Nat) -> D.F64:
@@ -491,12 +582,19 @@ def body.hex(+neg: Bool, +cs: List<&2, U32>, r: Got) -> Got:
       Bool.pick(Got, Nat.is_eq(n, 0n), body.dec(neg, cs), Got{x, Nat.add(n, 2n)})
 
 # the number after the sign: (value, length), length 0 when none
+# (each way is worked out only when taken: a number's text never reaches
+# the inf and nan code, nor they the number's)
+def body.word(+neg: Bool, +cs: List<&2, U32>) -> Got:
+  DB.db.if(Got, starts("infinity", cs), v => Got{D.inf(neg), 8n},
+    v => DB.db.if(Got, starts("inf", cs), w => Got{D.inf(neg), 3n},
+      w => DB.db.if(Got, starts("nan", cs), z => nan.at(neg, cs), z => Got{D.zero(False{}), 0n})))
+
 def body(+neg: Bool, +cs: List<&2, U32>) -> Got:
-  +hx = Bool.and(U32.is_eq(head(cs), 48), U32.is_eq(lower(at(cs, 1n)), 120))
-  Bool.pick(Got, starts("infinity", cs), Got{D.inf(neg), 8n},
-    Bool.pick(Got, starts("inf", cs), Got{D.inf(neg), 3n},
-      Bool.pick(Got, starts("nan", cs), nan.at(neg, cs),
-        DB.db.if(Got, hx, v => body.hex(neg, cs, hex(neg, skip(cs, 2n))), v => body.dec(neg, cs)))))
+  +c = head(cs)
+  +hx = Bool.and(U32.is_eq(c, 48), U32.is_eq(lower(at(cs, 1n)), 120))
+  DB.db.if(Got, Bool.or(is.dec(c), U32.is_eq(c, 46)),
+    v => DB.db.if(Got, hx, w => body.hex(neg, cs, hex(neg, skip(cs, 2n))), w => body.dec(neg, cs)),
+    v => body.word(neg, cs))
 
 def strtod.at(+w: Nat, +s: Nat, r: Got) -> Got:
   match r:
