@@ -253,6 +253,17 @@ type Scan is Data:
 def digit(+c: U32) -> Nat:
   U32.to_nat((c - 48 : U32))
 
+# a 10 + c (c a digit) in one pass over a's 16-bit limbs: a carry is below
+# 10, and a's top limb, not 0, stays so or carries (db.n's mulk and addk
+# give the same limbs, each with a normalising pass of its own)
+def ten.add(a: List<&2, Nat>, +c: Nat) -> List<&2, Nat>:
+  match a:
+    case Nil{}:
+      Bool.pick(List<&2, Nat>, Nat.is_eq(c, 0n), [], [c])
+    case Con{+x, t}:
+      +s = Nat.add(Nat.mul(x, 10n), c)
+      Nat.mod(s, 65536n) <> ten.add(t, Nat.div(s, 65536n))
+
 # 0 a digit, 1 a point, 2 an e or an E, 3 a minus, 4 a plus, 5 anything else
 def class(+c: U32) -> U32:
   Bool.pick(U32, Bool.and(U32.is_le(48, c), U32.is_le(c, 57)), 0, Bool.pick(U32, U32.is_eq(c, 46), 1, Bool.pick(U32, Bool.or(U32.is_eq(c, 101), U32.is_eq(c, 69)), 2, Bool.pick(U32, U32.is_eq(c, 45), 3, Bool.pick(U32, U32.is_eq(c, 43), 4, 5)))))
@@ -261,7 +272,7 @@ def class(+c: U32) -> U32:
 def step.digits(+p: U32, +k: U32, +c: U32, +m: List<&2, Nat>, +nd: Nat, +frac: Nat) -> Scan:
   match k:
     case 0:
-      Scan{p, DB.db.n.addk(DB.db.n.mulk(m, 10n), digit(c)), Nat.add(nd, 1n), Nat.add(frac, Bool.pick(Nat, U32.is_eq(p, 1), 1n, 0n)), False{}, 0n, 0n}
+      Scan{p, ten.add(m, digit(c)), Nat.add(nd, 1n), Nat.add(frac, Bool.pick(Nat, U32.is_eq(p, 1), 1n, 0n)), False{}, 0n, 0n}
     case 1:
       Scan{Bool.pick(U32, U32.is_eq(p, 0), 1, 4), m, nd, frac, False{}, 0n, 0n}
     case 2:
