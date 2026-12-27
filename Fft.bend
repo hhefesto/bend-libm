@@ -10,20 +10,30 @@ import ./Sin.bend as S
 # to w, evaluating cos(a)-1 as -2 sin(a/2)^2. The order of rounding
 # along this recurrence matters.
 #
-# The transform runs in place on four Array<U32> (the cells' real and
-# imaginary doubles, each as its low and high words): the input goes in at
-# its bit-reversed places, then each stage (half size m = 1, 2, ... N/2)
-# is one loop over its N/2 butterflies, root by root (the root moved on
-# by the recurrence, in the loop's own words) and block by block; past
-# 2048 cells, chunk by chunk first (CHUNK, below). A plan
+# The transform runs in place on one Array<Z>, a cell's four words (the
+# real and the imaginary double, each its low and high word) side by side:
+# the input goes in at its bit-reversed places, the roots of every stage
+# are made once into a second array, and the stages (half size m = 1, 2,
+# ... N/2) go two at a time, a pass over the cells for each pair. A plan
 # is the stages' increments, so making one costs two sines a stage. Every
-# number is the one the list and tree transform this replaces computed (the
-# same operations on the same operands); nothing is shared, counted or
-# dropped but the input list and the answer.
+# number is the one the list and tree transform this replaced computed (the
+# same operations on the same operands; test/FftSame.bend holds it to
+# those bits); nothing is shared, counted or dropped but the lists a
+# caller gives and takes.
 #
-# Parallel: convolve's two forward transforms (independent). Not within a
-# transform: its butterflies write one array in place, and a stage reads
-# what the stage before wrote.
+# A caller that has its terms one by one can do without the lists: write
+# them into blank(d)'s cells (term i at cell i), give the array to
+# apply.cells, convolve.cells or apply.product, and read the answer's
+# terms out of the cells it gets (the same numbers apply and convolve
+# list); filled puts a kept list in cells, bins makes an answer run's
+# tree.
+#
+# Parallel: convolve's two forward transforms (independent: each has its
+# own cells and its own roots). Not within a transform: a pass reads what
+# the pass before wrote; the groups of one pass share no cell, but they
+# write the one array, which has one owner, and halving it for two tasks
+# copies it, which costs more than the pass; a stage's roots are a chain,
+# each from the one before.
 #
 # apply returns None on any other length. Use a bounded depth.
 
@@ -85,10 +95,13 @@ def depth(+p: Plan) -> Nat:
 
 # ---- the cells ----
 
-# the 2^d cells' words (re's low and high, im's low and high); ok: the
-# input had 2^d terms
+# the 2^d cells; ok: the input had 2^d terms
 type Cells is Type:
-  Cells{ok: Bool, rl: Array<U32>, rh: Array<U32>, il: Array<U32>, ih: Array<U32>}
+  Cells{ok: Bool, zs: Array<Z>}
+
+# 2^d cells, all zero
+def blank(+d: Nat) -> Array<Z>:
+  Array.new(Z, d, zero())
 
 # the index after r, counting from the top bit down (bit: the bit to try,
 # z: r has it clear)
@@ -107,194 +120,192 @@ def rev.after(+d: Nat, +r: U32, +top: U32) -> U32:
   rev.next(d, U32.is_zero(U32.and(r, top)), r, top)
 
 # the terms into their bit-reversed cells (left: the cells not filled yet)
-def load(xs: List<&2, Z>, left: Nat, +d: Nat, +top: U32, +r: U32, rl: Array<U32>, rh: Array<U32>, il: Array<U32>, ih: Array<U32>) -> Cells:
+def load(xs: List<&2, Z>, left: Nat, +d: Nat, +top: U32, +r: U32, zs: Array<Z>) -> Cells:
   match xs left:
     case Nil{} 0n:
-      Cells{True{}, rl, rh, il, ih}
-    case Con{Z{+re, +im}, t} 1n+p:
-      load(t, p, d, top, rev.after(d, r, top), Array.set(U32, rl, r, D.word_lo(re)), Array.set(U32, rh, r, D.word_hi(re)), Array.set(U32, il, r, D.word_lo(im)), Array.set(U32, ih, r, D.word_hi(im)))
+      Cells{True{}, zs}
+    case Con{z, t} 1n+p:
+      load(t, p, d, top, rev.after(d, r, top), Array.set(Z, zs, r, z))
     case _ _:
-      Cells{False{}, rl, rh, il, ih}
+      Cells{False{}, zs}
 
 def cells(+p: Plan, xs: List<&2, Z>) -> Cells:
   +d = depth(p)
-  load(xs, U32.to_nat(size(p)), d, U32.shr(size(p)), 0, [0 : U32^d], [0 : U32^d], [0 : U32^d], [0 : U32^d])
+  load(xs, U32.to_nat(size(p)), d, U32.shr(size(p)), 0, blank(d))
 
-# ---- a stage ----
+# A read and a write of one cell name it differently: the read i, the
+# write i + lap, lap the cells' count (an Array's index wraps at its size,
+# so that is the cell i). Compiled (bendbis and clang), a cell's four words
+# then get their addresses again at the write, a sum each, where one name
+# for both made the compiler keep every word's place from the read to the
+# write in the stack: about 50 instructions fewer for four butterflies.
 
-# A stage's N/2 butterflies (cells i and j = i + m, root w_k, k = i mod 2m)
-# go one of two ways, both a loop of two turns a butterfly: the first turn
-# has cell i's words in hand and asks for cell j's, the second has those and
-# writes the two cells. across: one root's butterflies, block after block
-# (i, i + 2m, ...); along: one block's, root after root (the root moved on
-# by the recurrence at each). A stage with fewer blocks than WIDE goes
-# along its blocks, the others across each root: either way few calls.
+# ---- the roots ----
 
-def WIDE() -> U32:
-  4
+# A stage of half size m has m roots, w_0 = 1 and each next one its
+# predecessor moved on by the stage's increment (the recurrence above, its
+# rounding in that order). A transform makes them once, every stage's, into
+# one array: the stage of half size m at m to 2m - 1 (cell 0 is not used).
+# So a butterfly reads its root, where the loops before worked it out
+# again at every block.
 
-# n: two for each butterfly left; w the root; a the cell i (second turn)
-def across(n: Nat, ph: Bool, +i: U32, +m: U32, +wr: D.F64, +wi: D.F64, +ar: D.F64, +ai: D.F64, rl: Array<U32> & U32, rh: Array<U32> & U32, il: Array<U32> & U32, ih: Array<U32> & U32) -> Cells:
-  match n ph:
-    case 0n _:
-      (a, xl) = rl
-      (b, xh) = rh
-      (c, yl) = il
-      (e, yh) = ih
-      Cells{True{}, a, b, c, e}
-    case 1n+p True{}:
-      (a, +xl) = rl
-      (b, +xh) = rh
-      (c, +yl) = il
-      (e, +yh) = ih
-      +j = U32.add(i, m)
-      across(p, False{}, i, m, wr, wi, D.of_bits(xh, xl), D.of_bits(yh, yl), a[j], b[j], c[j], e[j])
-    case 1n+p False{}:
-      (a, +xl) = rl
-      (b, +xh) = rh
-      (c, +yl) = il
-      (e, +yh) = ih
-      +br = D.of_bits(xh, xl)
-      +bi = D.of_bits(yh, yl)
-      +tr = D.sub(D.mul(wr, br), D.mul(wi, bi))
-      +ti = D.add(D.mul(wr, bi), D.mul(wi, br))
-      +sr = D.add(ar, tr)
-      +si = D.add(ai, ti)
-      +dr = D.sub(ar, tr)
-      +di = D.sub(ai, ti)
-      +j = U32.add(i, m)
-      +i2 = U32.add(j, m)
-      a2 = Array.set(U32, Array.set(U32, a, i, D.word_lo(sr)), j, D.word_lo(dr))
-      b2 = Array.set(U32, Array.set(U32, b, i, D.word_hi(sr)), j, D.word_hi(dr))
-      c2 = Array.set(U32, Array.set(U32, c, i, D.word_lo(si)), j, D.word_lo(di))
-      e2 = Array.set(U32, Array.set(U32, e, i, D.word_hi(si)), j, D.word_hi(di))
-      across(p, True{}, i2, m, wr, wi, ar, ai, a2[i2], b2[i2], c2[i2], e2[i2])
-
-# the same along a block: the next butterfly is cell i + 1's, the root's
-# successor's
-def along(n: Nat, ph: Bool, +i: U32, +m: U32, +ir: D.F64, +ii: D.F64, +wr: D.F64, +wi: D.F64, +ar: D.F64, +ai: D.F64, rl: Array<U32> & U32, rh: Array<U32> & U32, il: Array<U32> & U32, ih: Array<U32> & U32) -> Cells:
-  match n ph:
-    case 0n _:
-      (a, xl) = rl
-      (b, xh) = rh
-      (c, yl) = il
-      (e, yh) = ih
-      Cells{True{}, a, b, c, e}
-    case 1n+p True{}:
-      (a, +xl) = rl
-      (b, +xh) = rh
-      (c, +yl) = il
-      (e, +yh) = ih
-      +j = U32.add(i, m)
-      along(p, False{}, i, m, ir, ii, wr, wi, D.of_bits(xh, xl), D.of_bits(yh, yl), a[j], b[j], c[j], e[j])
-    case 1n+p False{}:
-      (a, +xl) = rl
-      (b, +xh) = rh
-      (c, +yl) = il
-      (e, +yh) = ih
-      +br = D.of_bits(xh, xl)
-      +bi = D.of_bits(yh, yl)
-      +tr = D.sub(D.mul(wr, br), D.mul(wi, bi))
-      +ti = D.add(D.mul(wr, bi), D.mul(wi, br))
-      +sr = D.add(ar, tr)
-      +si = D.add(ai, ti)
-      +dr = D.sub(ar, tr)
-      +di = D.sub(ai, ti)
-      +j = U32.add(i, m)
-      +i2 = U32.add(i, 1)
+# n: the roots left of this stage, k: the next one's cell, w: its value
+def roots.go(n: Nat, +k: U32, +ir: D.F64, +ii: D.F64, +wr: D.F64, +wi: D.F64, ws: Array<Z>) -> Array<Z>:
+  match n:
+    case 0n:
+      ws
+    case 1n+p:
       +nr = D.add(D.sub(D.mul(wr, ir), D.mul(wi, ii)), wr)
       +ni = D.add(D.add(D.mul(wr, ii), D.mul(wi, ir)), wi)
-      a2 = Array.set(U32, Array.set(U32, a, i, D.word_lo(sr)), j, D.word_lo(dr))
-      b2 = Array.set(U32, Array.set(U32, b, i, D.word_hi(sr)), j, D.word_hi(dr))
-      c2 = Array.set(U32, Array.set(U32, c, i, D.word_lo(si)), j, D.word_lo(di))
-      e2 = Array.set(U32, Array.set(U32, e, i, D.word_hi(si)), j, D.word_hi(di))
-      along(p, True{}, i2, m, ir, ii, nr, ni, ar, ai, a2[i2], b2[i2], c2[i2], e2[i2])
+      roots.go(p, U32.add(k, 1), ir, ii, nr, ni, Array.set(Z, ws, k, Z{wr, wi}))
 
-# every root's butterflies (left: the roots to go, k the next, w its value)
-def roots.over(left: Nat, +k: U32, +m: U32, +n2: Nat, +ir: D.F64, +ii: D.F64, +wr: D.F64, +wi: D.F64, c: Cells) -> Cells:
-  match left c:
-    case 1n+p Cells{ok, a, b, cc, e}:
-      +z = D.zero(False{})
-      +nr = D.add(D.sub(D.mul(wr, ir), D.mul(wi, ii)), wr)
-      +ni = D.add(D.add(D.mul(wr, ii), D.mul(wi, ir)), wi)
-      roots.over(p, U32.add(k, 1), m, n2, ir, ii, nr, ni, across(n2, True{}, k, m, wr, wi, z, z, a[k], b[k], cc[k], e[k]))
-    case _ c:
-      c
-
-# every block's (left: the blocks to go, s the next one's first cell)
-def blocks.over(left: Nat, +s: U32, +m: U32, +n2: Nat, +ir: D.F64, +ii: D.F64, c: Cells) -> Cells:
-  match left c:
-    case 1n+p Cells{ok, a, b, cc, e}:
-      +z = D.zero(False{})
-      blocks.over(p, U32.add(s, U32.add(m, m)), m, n2, ir, ii, along(n2, True{}, s, m, ir, ii, D.one(), z, z, z, a[s], b[s], cc[s], e[s]))
-    case _ c:
-      c
-
-# the stage of half size m on the sz cells from s (few: its blocks are
-# under WIDE)
-def stage(few: Bool, +s: U32, +m: U32, +sz: U32, +ir: D.F64, +ii: D.F64, c: Cells) -> Cells:
-  match few:
-    case True{}:
-      blocks.over(U32.to_nat(U32.div(sz, U32.add(m, m))), s, m, U32.to_nat(U32.add(m, m)), ir, ii, c)
-    case False{}:
-      roots.over(U32.to_nat(m), s, m, U32.to_nat(U32.div(sz, m)), ir, ii, D.one(), D.zero(False{}), c)
-
-# the stages from the innermost (m = 1) out, on the sz cells from s; m:
-# this plan's half size
-def stages(+p: Plan, +s: U32, +m: U32, +sz: U32, c: Cells) -> Cells:
+# every stage's, the outermost first; m: this plan's half size
+def roots.of(+p: Plan, +m: U32, ws: Array<Z>) -> Array<Z>:
   match p:
     case Scalar{}:
-      c
+      ws
     case Radix{+ir, +ii, +q}:
-      stage(U32.is_lt(U32.div(sz, U32.add(m, m)), WIDE()), s, m, sz, ir, ii, stages(q, s, U32.shr(m), sz, c))
+      roots.of(q, U32.shr(m), roots.go(U32.to_nat(m), m, ir, ii, D.one(), D.zero(False{}), ws))
 
-# A transform wider than a chunk goes chunk by chunk first: a chunk's cells
-# (2048 of them, 32 KB of words) stay in the near caches through all the stages that fit
-# in it, where a stage across the whole transform touches cells a power of
-# two apart, which fall in the same few cache lines' places and push each
-# other out. The stages wider than a chunk then go along their blocks, each
-# a pass over the cells in order. The butterflies and their roots are the
-# same ones: only the order among butterflies that share no cell changes.
+def roots(+p: Plan) -> Array<Z>:
+  roots.of(p, U32.shr(size(p)), blank(depth(p)))
 
-def CHUNK() -> U32:
-  2048
+# ---- a pass ----
 
-def CHUNK.depth() -> Nat:
-  11n
+# A pass is one loop over the cells, a turn for each of its groups t = 0,
+# 1, ...: a turn reads its roots and its cells, works its butterflies and
+# writes the cells (the reads one def after the other, each with what the
+# ones before it read and worked out: a def cannot open what it has just
+# read). quad: the stages of half sizes m and 2m together; a group is four
+# cells i, i + m, i + 2m, i + 3m (k = t mod m, i = 4t - 3k) and their four
+# butterflies, the stage m's two (root k both) and then the stage 2m's
+# (roots k and k + m) on what those left: the cells are read and written
+# once for two stages. one: the stage of half size 1 alone, when the
+# stages are an odd number; a group is a butterfly, cells 2t and 2t + 1,
+# its root the stage's only one. The butterflies are the old ones, each
+# with its own operands in its own order; only the order among butterflies
+# that share no cell changed.
 
-# chunk after chunk (left: how many, s: the next one's first cell): the
-# plan q's stages, a chunk's own, on each
-def chunks.over(left: Nat, +s: U32, +q: Plan, c: Cells) -> Cells:
-  match left:
+# the roots and the cells
+type Both is Type:
+  Both{ws: Array<Z>, c: Array<Z>}
+
+def one.b(r: Array<Z> & Z, +ar: D.F64, +ai: D.F64, +wr: D.F64, +wi: D.F64, +i: U32) -> Array<Z>:
+  (c, Z{+br, +bi}) = r
+  +tr = D.sub(D.mul(wr, br), D.mul(wi, bi))
+  +ti = D.add(D.mul(wr, bi), D.mul(wi, br))
+  Array.set(Z, Array.set(Z, c, i, Z{D.add(ar, tr), D.add(ai, ti)}), U32.add(i, 1), Z{D.sub(ar, tr), D.sub(ai, ti)})
+
+def one.a(r: Array<Z> & Z, +wr: D.F64, +wi: D.F64, +i: U32, +lap: U32) -> Array<Z>:
+  (c, Z{+ar, +ai}) = r
+  one.b(Array.get(Z, c, U32.add(i, 1)), ar, ai, wr, wi, U32.add(i, lap))
+
+# n: the groups left, t the next; w: the root
+def one(n: Nat, +t: U32, +lap: U32, +wr: D.F64, +wi: D.F64, c: Array<Z>) -> Array<Z>:
+  match n:
     case 0n:
       c
     case 1n+p:
-      chunks.over(p, U32.add(s, CHUNK()), q, stages(q, s, U32.shr(CHUNK()), CHUNK(), c))
+      one(p, U32.add(t, 1), lap, wr, wi, one.a(Array.get(Z, c, U32.add(t, t)), wr, wi, U32.add(t, t), lap))
 
-# n: the plan's stages wider than a chunk, the outermost first; under
-# them, the chunks
-def wide(n: Nat, +p: Plan, +m: U32, +sz: U32, c: Cells) -> Cells:
-  match n p:
-    case 0n q:
-      chunks.over(U32.to_nat(U32.div(sz, CHUNK())), 0, q, c)
-    case 1n+k Radix{+ir, +ii, +q}:
-      blocks.over(U32.to_nat(U32.div(sz, U32.add(m, m))), 0, m, U32.to_nat(U32.add(m, m)), ir, ii, wide(k, q, U32.shr(m), sz, c))
-    case 1n+k Scalar{}:
-      c
+def first.w(r: Array<Z> & Z, c: Array<Z>, +sz: U32) -> Both:
+  (ws, Z{+wr, +wi}) = r
+  Both{ws, one(U32.to_nat(U32.shr(sz)), 0, sz, wr, wi, c)}
 
-def scheduled(small: Bool, +p: Plan, c: Cells) -> Cells:
-  match small:
-    case True{}:
-      stages(p, 0, U32.shr(size(p)), size(p), c)
-    case False{}:
-      wide(Nat.sub(depth(p), CHUNK.depth()), p, U32.shr(size(p)), size(p), c)
+def first(odd: Bool, +sz: U32, st: Both) -> Both:
+  match odd st:
+    case True{} Both{ws, c}:
+      first.w(Array.get(Z, ws, 1), c, sz)
+    case False{} st:
+      st
+
+# The group's four butterflies, a def for each read, in the order the
+# numbers are wanted: u, the stage m's root k, and the cells i + m and
+# i + 3m it turns (p and q); the cells i and i + 2m and the stage m's four
+# sums and differences (b0 to b3); v and x, the stage 2m's roots k and
+# k + m, which turn b2 and b3 (f and g); the four cells written. j: the
+# root u's cell, m + k.
+def quad.x(r: Array<Z> & Z, c: Array<Z>, +b0r: D.F64, +b0i: D.F64, +b1r: D.F64, +b1i: D.F64, +b3r: D.F64, +b3i: D.F64, +fr: D.F64, +fi: D.F64, +i: U32, +m: U32, +lap: U32) -> Both:
+  (ws, Z{+xr, +xi}) = r
+  +gr = D.sub(D.mul(xr, b3r), D.mul(xi, b3i))
+  +gi = D.add(D.mul(xr, b3i), D.mul(xi, b3r))
+  +i0 = U32.add(i, lap)
+  +i1 = U32.add(i0, m)
+  +i2 = U32.add(i1, m)
+  c0 = Array.set(Z, c, i0, Z{D.add(b0r, fr), D.add(b0i, fi)})
+  c1 = Array.set(Z, c0, i1, Z{D.add(b1r, gr), D.add(b1i, gi)})
+  c2 = Array.set(Z, c1, i2, Z{D.sub(b0r, fr), D.sub(b0i, fi)})
+  Both{ws, Array.set(Z, c2, U32.add(i2, m), Z{D.sub(b1r, gr), D.sub(b1i, gi)})}
+
+def quad.v(r: Array<Z> & Z, c: Array<Z>, +b0r: D.F64, +b0i: D.F64, +b1r: D.F64, +b1i: D.F64, +b2r: D.F64, +b2i: D.F64, +b3r: D.F64, +b3i: D.F64, +j: U32, +i: U32, +m: U32, +lap: U32) -> Both:
+  (ws, Z{+vr, +vi}) = r
+  quad.x(Array.get(Z, ws, U32.add(j, U32.add(m, m))), c, b0r, b0i, b1r, b1i, b3r, b3i, D.sub(D.mul(vr, b2r), D.mul(vi, b2i)), D.add(D.mul(vr, b2i), D.mul(vi, b2r)), i, m, lap)
+
+def quad.c(ws: Array<Z>, r: Array<Z> & Z, +b0r: D.F64, +b0i: D.F64, +b1r: D.F64, +b1i: D.F64, +qr: D.F64, +qi: D.F64, +j: U32, +i: U32, +m: U32, +lap: U32) -> Both:
+  (c, Z{+cr, +ci}) = r
+  quad.v(Array.get(Z, ws, U32.add(j, m)), c, b0r, b0i, b1r, b1i, D.add(cr, qr), D.add(ci, qi), D.sub(cr, qr), D.sub(ci, qi), j, i, m, lap)
+
+def quad.a(ws: Array<Z>, r: Array<Z> & Z, +pr: D.F64, +pi: D.F64, +qr: D.F64, +qi: D.F64, +j: U32, +i: U32, +m: U32, +lap: U32) -> Both:
+  (c, Z{+ar, +ai}) = r
+  quad.c(ws, Array.get(Z, c, U32.add(i, U32.add(m, m))), D.add(ar, pr), D.add(ai, pi), D.sub(ar, pr), D.sub(ai, pi), qr, qi, j, i, m, lap)
+
+def quad.e(ws: Array<Z>, r: Array<Z> & Z, +ur: D.F64, +ui: D.F64, +pr: D.F64, +pi: D.F64, +j: U32, +i: U32, +m: U32, +lap: U32) -> Both:
+  (c, Z{+er, +ei}) = r
+  quad.a(ws, Array.get(Z, c, i), pr, pi, D.sub(D.mul(ur, er), D.mul(ui, ei)), D.add(D.mul(ur, ei), D.mul(ui, er)), j, i, m, lap)
+
+def quad.b(ws: Array<Z>, r: Array<Z> & Z, +ur: D.F64, +ui: D.F64, +j: U32, +i: U32, +m: U32, +lap: U32) -> Both:
+  (c, Z{+br, +bi}) = r
+  quad.e(ws, Array.get(Z, c, U32.add(i, U32.add(m, U32.add(m, m)))), ur, ui, D.sub(D.mul(ur, br), D.mul(ui, bi)), D.add(D.mul(ur, bi), D.mul(ui, br)), j, i, m, lap)
+
+def quad.u(r: Array<Z> & Z, c: Array<Z>, +j: U32, +i: U32, +m: U32, +lap: U32) -> Both:
+  (ws, Z{+ur, +ui}) = r
+  quad.b(ws, Array.get(Z, c, U32.add(i, m)), ur, ui, j, i, m, lap)
+
+# the group t's four butterflies
+def quad.at(ws: Array<Z>, c: Array<Z>, +t: U32, +m: U32, +lap: U32) -> Both:
+  +k = U32.and(t, U32.sub(m, 1))
+  +i = U32.sub(U32.shl(U32.shl(t)), U32.add(k, U32.add(k, k)))
+  +j = U32.add(m, k)
+  quad.u(Array.get(Z, ws, j), c, j, i, m, lap)
+
+# n: the groups left, t the next
+def quad(n: Nat, +t: U32, +m: U32, +lap: U32, st: Both) -> Both:
+  match n st:
+    case 0n st:
+      st
+    case 1n+p Both{ws, c}:
+      quad(p, U32.add(t, 1), m, lap, quad.at(ws, c, t, m, lap))
+
+# n pairs of stages from the half sizes m and 2m out, on the sz cells
+def pairs(n: Nat, +m: U32, +sz: U32, st: Both) -> Both:
+  match n:
+    case 0n:
+      st
+    case 1n+p:
+      pairs(p, U32.shl(U32.shl(m)), sz, quad(U32.to_nat(U32.shr(U32.shr(sz))), 0, m, sz, st))
+
+# 1 when the stages are an odd number
+def odd(+d: Nat) -> U32:
+  U32.and(U32.from_nat(d), 1)
+
+# The stage of half size 1 alone when the stages are an odd number (o),
+# then the pairs. (Every pass goes over all the cells: with a cell's words
+# together and the roots read, going chunk by chunk first, as the four
+# arrays of words needed past 2048 cells, changes no time up to 65,536
+# cells, the passes being bound by the arithmetic and not by the caches.)
+def passes(+d: Nat, +sz: U32, +o: U32, st: Both) -> Both:
+  pairs(U32.to_nat(U32.shr(U32.sub(U32.from_nat(d), o))), U32.add(1, o), sz, first(U32.is_eq(o, 1), sz, st))
+
+def cells.of(st: Both) -> Cells:
+  Both{ws, c} = st
+  Cells{True{}, c}
 
 def staged(+p: Plan, c: Cells) -> Cells:
   match c:
-    case Cells{True{}, a, b, cc, e}:
-      scheduled(U32.is_le(size(p), CHUNK()), p, Cells{True{}, a, b, cc, e})
-    case Cells{False{}, a, b, cc, e}:
-      Cells{False{}, a, b, cc, e}
+    case Cells{True{}, zs}:
+      cells.of(passes(depth(p), size(p), odd(depth(p)), Both{roots(p), zs}))
+    case Cells{False{}, zs}:
+      Cells{False{}, zs}
 
 # the transform of xs, in its cells
 def transform(+p: Plan, xs: List<&2, Z>) -> Cells:
@@ -303,38 +314,32 @@ def transform(+p: Plan, xs: List<&2, Z>) -> Cells:
 # ---- out of the cells ----
 
 # the cells below i onto acc, the last first (n: how many)
-def dump(n: Nat, +i: U32, rl: Array<U32> & U32, rh: Array<U32> & U32, il: Array<U32> & U32, ih: Array<U32> & U32, acc: List<&2, Z>) -> List<&2, Z>:
+def dump(n: Nat, +i: U32, r: Array<Z> & Z, acc: List<&2, Z>) -> List<&2, Z>:
   match n:
     case 0n:
       acc
     case 1n+p:
-      (a, +xl) = rl
-      (b, +xh) = rh
-      (c, +yl) = il
-      (e, +yh) = ih
+      (c, z) = r
       +j = U32.sub(i, 1)
-      dump(p, j, a[j], b[j], c[j], e[j], Z{D.of_bits(xh, xl), D.of_bits(yh, yl)} <> acc)
+      dump(p, j, Array.get(Z, c, j), z <> acc)
 
 def listed(+sz: U32, c: Cells) -> Maybe<&2, List<&2, Z>>:
   match c:
-    case Cells{True{}, a, b, cc, e}:
+    case Cells{True{}, zs}:
       +l = U32.sub(sz, 1)
-      Some{dump(U32.to_nat(sz), l, a[l], b[l], cc[l], e[l], [])}
-    case Cells{False{}, a, b, cc, e}:
+      Some{dump(U32.to_nat(sz), l, Array.get(Z, zs, l), [])}
+    case Cells{False{}, zs}:
       None{}
 
 # the same, as leaves
-def leaves(n: Nat, +i: U32, rl: Array<U32> & U32, rh: Array<U32> & U32, il: Array<U32> & U32, ih: Array<U32> & U32, acc: List<&2, Bins>) -> List<&2, Bins>:
+def leaves(n: Nat, +i: U32, r: Array<Z> & Z, acc: List<&2, Bins>) -> List<&2, Bins>:
   match n:
     case 0n:
       acc
     case 1n+p:
-      (a, +xl) = rl
-      (b, +xh) = rh
-      (c, +yl) = il
-      (e, +yh) = ih
+      (c, z) = r
       +j = U32.sub(i, 1)
-      leaves(p, j, a[j], b[j], c[j], e[j], Bin{Z{D.of_bits(xh, xl), D.of_bits(yh, yl)}} <> acc)
+      leaves(p, j, Array.get(Z, c, j), Bin{z} <> acc)
 
 def paired(xs: List<&2, Bins>) -> List<&2, Bins>:
   match xs:
@@ -355,10 +360,10 @@ def joined(d: Nat, xs: List<&2, Bins>) -> Bins:
 
 def tree(+d: Nat, +sz: U32, c: Cells) -> Bins:
   match c:
-    case Cells{True{}, a, b, cc, e}:
+    case Cells{True{}, zs}:
       +l = U32.sub(sz, 1)
-      joined(d, leaves(U32.to_nat(sz), l, a[l], b[l], cc[l], e[l], []))
-    case Cells{False{}, a, b, cc, e}:
+      joined(d, leaves(U32.to_nat(sz), l, Array.get(Z, zs, l), []))
+    case Cells{False{}, zs}:
       Invalid{}
 
 def run(+p: Plan, xs: List<&2, Z>) -> Bins:
@@ -405,37 +410,107 @@ def inverse(+p: Plan, xs: Maybe<&2, List<&2, Z>>) -> Maybe<&2, List<&2, Z>>:
 
 # x[i] y[i] into the bit-reversed cell of i (r), for the transform back:
 # the cells of x and y at i are in hand
-def times(n: Nat, +i: U32, +r: U32, +d: Nat, +top: U32, xrl: Array<U32> & U32, xrh: Array<U32> & U32, xil: Array<U32> & U32, xih: Array<U32> & U32, yrl: Array<U32> & U32, yrh: Array<U32> & U32, yil: Array<U32> & U32, yih: Array<U32> & U32, orl: Array<U32>, orh: Array<U32>, oil: Array<U32>, oih: Array<U32>) -> Cells:
+def times(n: Nat, +i: U32, +r: U32, +d: Nat, +top: U32, x: Array<Z> & Z, y: Array<Z> & Z, o: Array<Z>) -> Cells:
   match n:
     case 0n:
-      Cells{True{}, orl, orh, oil, oih}
+      Cells{True{}, o}
     case 1n+p:
-      (a, +al) = xrl
-      (b, +ah) = xrh
-      (c, +bl) = xil
-      (e, +bh) = xih
-      (f, +cl) = yrl
-      (g, +ch) = yrh
-      (h, +dl) = yil
-      (k, +dh) = yih
-      +xr = D.of_bits(ah, al)
-      +xi = D.of_bits(bh, bl)
-      +yr = D.of_bits(ch, cl)
-      +yi = D.of_bits(dh, dl)
+      (a, Z{+xr, +xi}) = x
+      (b, Z{+yr, +yi}) = y
       +zr = D.sub(D.mul(xr, yr), D.mul(xi, yi))
       +zi = D.add(D.mul(xr, yi), D.mul(xi, yr))
       +j = U32.add(i, 1)
-      times(p, j, rev.after(d, r, top), d, top, a[j], b[j], c[j], e[j], f[j], g[j], h[j], k[j], Array.set(U32, orl, r, D.word_lo(zr)), Array.set(U32, orh, r, D.word_hi(zr)), Array.set(U32, oil, r, D.word_lo(zi)), Array.set(U32, oih, r, D.word_hi(zi)))
+      times(p, j, rev.after(d, r, top), d, top, Array.get(Z, a, j), Array.get(Z, b, j), Array.set(Z, o, r, Z{zr, zi}))
 
 def spectral(+d: Nat, +sz: U32, x: Cells, y: Cells) -> Cells:
   match x y:
-    case Cells{True{}, a, b, c, e} Cells{True{}, f, g, h, k}:
-      times(U32.to_nat(sz), 0, 0, d, U32.shr(sz), a[0], b[0], c[0], e[0], f[0], g[0], h[0], k[0], [0 : U32^d], [0 : U32^d], [0 : U32^d], [0 : U32^d])
-    case Cells{u, a, b, c, e} Cells{v, f, g, h, k}:
-      Cells{False{}, a, b, c, e}
+    case Cells{True{}, a} Cells{True{}, b}:
+      times(U32.to_nat(sz), 0, 0, d, U32.shr(sz), Array.get(Z, a, 0), Array.get(Z, b, 0), blank(d))
+    case Cells{u, a} Cells{v, b}:
+      Cells{False{}, a}
 
 # Circular convolution times N. Callers can keep a spectrum from run
 # and use product / flatten / inverse directly for repeated use.
 def convolve(+forward: Plan, +backward: Plan, xs: List<&2, Z>, ys: List<&2, Z>) -> Maybe<&2, List<&2, Z>>:
   a b = transform(forward, xs) transform(forward, ys)
   listed(size(forward), staged(backward, spectral(depth(forward), size(forward), a, b)))
+
+# ---- a caller's cells ----
+
+# For a caller that makes its terms one by one and reads the answer's one
+# by one: blank(d) is 2^d cells of zeros to write the terms in, the term i
+# at cell i (Array.set(Z, zs, i, z)); the Cells these answer hold the
+# answer's term k at cell k (Array.get(Z, zs, k)), ok false when the array
+# given was not of the plan's 2^d cells (the cells then are not the
+# answer). The numbers are apply's and convolve's on the lists of the same
+# terms.
+
+# the cells i and r change places (i below r)
+def swap.b(r: Array<Z> & Z, a: Z, +i: U32, +j: U32) -> Array<Z>:
+  (zs, b) = r
+  Array.set(Z, Array.set(Z, zs, i, b), j, a)
+
+def swap.a(r: Array<Z> & Z, +i: U32, +j: U32, +lap: U32) -> Array<Z>:
+  (zs, a) = r
+  swap.b(Array.get(Z, zs, j), a, U32.add(i, lap), U32.add(j, lap))
+
+def swap(lower: Bool, zs: Array<Z>, +i: U32, +r: U32, +lap: U32) -> Array<Z>:
+  match lower:
+    case True{}:
+      swap.a(Array.get(Z, zs, i), i, r, lap)
+    case False{}:
+      zs
+
+# every term to its bit-reversed cell, in place (n: the cells left, i the
+# next, r its bit-reversed index)
+def permute(n: Nat, +i: U32, +r: U32, +d: Nat, +top: U32, +lap: U32, zs: Array<Z>) -> Array<Z>:
+  match n:
+    case 0n:
+      zs
+    case 1n+p:
+      permute(p, U32.add(i, 1), rev.after(d, r, top), d, top, lap, swap(U32.is_lt(i, r), zs, i, r, lap))
+
+def turned(fits: Bool, +p: Plan, zs: Array<Z>) -> Cells:
+  match fits:
+    case True{}:
+      staged(p, Cells{True{}, permute(U32.to_nat(size(p)), 0, 0, depth(p), U32.shr(size(p)), size(p), zs)})
+    case False{}:
+      Cells{False{}, zs}
+
+def sized(+p: Plan, r: Array<Z> & U32) -> Cells:
+  (zs, n) = r
+  turned(U32.is_eq(n, size(p)), p, zs)
+
+# the transform of the terms in zs (apply's numbers)
+def apply.cells(+p: Plan, zs: Array<Z>) -> Cells:
+  sized(p, Array.size(Z, zs))
+
+# the transform by p of the products x[i] y[i] of two answers' terms
+# (inverse(p, the products' list)'s numbers)
+def apply.product(+p: Plan, x: Cells, y: Cells) -> Cells:
+  staged(p, spectral(depth(p), size(p), x, y))
+
+# an answer's terms as run's tree, for a caller that reads them out of
+# order or from many places at once (run's numbers; Invalid when ok is
+# false)
+def bins(+p: Plan, c: Cells) -> Bins:
+  tree(depth(p), size(p), c)
+
+# convolve's numbers
+def convolve.cells(+forward: Plan, +backward: Plan, xs: Array<Z>, ys: Array<Z>) -> Cells:
+  a b = apply.cells(forward, xs) apply.cells(forward, ys)
+  apply.product(backward, a, b)
+
+# a list's terms in cells, the term i at cell i (left: the cells not filled)
+def fill(xs: List<&2, Z>, left: Nat, +i: U32, zs: Array<Z>) -> Cells:
+  match xs left:
+    case Nil{} 0n:
+      Cells{True{}, zs}
+    case Con{z, t} 1n+p:
+      fill(t, p, U32.add(i, 1), Array.set(Z, zs, i, z))
+    case _ _:
+      Cells{False{}, zs}
+
+# the terms of xs as an answer's (for apply.product with a list kept)
+def filled(+p: Plan, xs: List<&2, Z>) -> Cells:
+  fill(xs, U32.to_nat(size(p)), 0, blank(depth(p)))
