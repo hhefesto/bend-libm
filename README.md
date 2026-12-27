@@ -223,6 +223,26 @@ by the oracle: 8 differences in 10,000), one that changes nothing (the
 first k skipped: a whole number then passes at k = 1 with the same
 digits).
 
+`Show.sig(p, x)` gives a number's first p significant digits (p to 9)
+as printf's `%e` and `%g` round them, from one product or quotient of
+doubles by an exact power of ten: the result is within 2^-24 of the
+exact one, so its whole part and what is left say which way the exact
+value rounds unless what is left is a half (then `None`, and `Fmt`'s
+big naturals decide). `Show.plain(p, x)` is the text a plotted number
+gets, `aeson(Dec.read(Fmt.format("%.<p>g", x)))`, from those digits
+alone when |x| is below 2^53 (above it a decimal of few digits can sit
+half way between two doubles, where GHC's digits are longer:
+2.4202498e20 reads as a double shown 2.4202497999999998e20). AASpectra's
+snapshot of a project (its curves' numbers, seven digits each) with it:
+0.555 s to 0.190 s on the heaviest gate project, the same bytes on all
+13. Checked: `test/SigSame.bend` (the flake's `sig-same`), both
+against the exact way on 1,600,000 drawn doubles of six kinds (one of
+them ties at p digits and their neighbours), 0 differences, on
+bendbis's machine doubles and on Bend's own; six planted mistakes: four
+caught, two that change nothing (the margin around a half at 0: a
+correctly rounded product never crosses a half it can hold exactly; an
+exponent moved by two: the next trial moves it back).
+
 `Sse.bend` is binary64 arithmetic as x86-64's SSE2 instructions do it,
 NaNs included: F64 answers its canonical NaN, x86 keeps a NaN operand's
 bits (the destination's when both are NaN) and makes inf - inf and its

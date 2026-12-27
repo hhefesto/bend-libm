@@ -28,6 +28,13 @@ import ./Fmt.bend as Fmt
 #   efloat(d, x)  showEFloat (Just d) x "": always d.ddde<n>
 #               (Haskell's printf "%.<d>g", "%.<d>f" and "%.<d>e" are
 #               these three)
+#   sig(p, x)   |x|'s first p significant digits (p to 9), rounded as
+#               printf's %e and %g round them, when the short way below
+#               settles them (None: Fmt.bend's exact way decides)
+#   plain(p, x) aeson's text of the double that x's %.<p>g text reads
+#               back as, when sig settles x and |x| is below 2^53: a
+#               plotted number's text without the write, the read and
+#               the shortest digits on the big naturals
 #
 # The digits are worked out exactly on bend-json's big naturals, as
 # Double.bend's db.digits does for the normal numbers. Subnormals, and the
@@ -184,6 +191,191 @@ def digits.try(normal: Bool, +x: D.F64) -> Digits:
 
 def digits(+x: D.F64) -> Digits:
   digits.try(D.is_normal(x), x)
+
+# ---- a number's first digits, the short way ----
+#
+# sig(p, x): |x| rounded to p significant digits (p from 1 to 9), a tie
+# going to the even digit on x's exact value: the digits printf's %e and
+# %g show at that precision (Fmt.bend's, which works them out on the big
+# naturals), the zeros at their end gone, with the exponent as digits has
+# it. For a normal x and a power of ten the doubles hold exactly (10^s, s
+# to 22): v = |x| 10^s or |x| / 10^s is one correctly rounded operation,
+# so it is within 2^-24 of the exact product while below 10^9 (under
+# 2^30: half a unit in its last place). With E the exponent that puts v
+# in [10^(p-1), 10^p), v's whole part and what is left of it (both exact)
+# say which way the exact product rounds, unless what is left is within
+# 2^-20 of a half: then None, and the exact way decides. An E taken one
+# too low or too high puts v outside the range and is moved; one that the
+# product's own rounding lets in at an edge gives the digits the right E
+# gives after its carry (10^(p-1) at E, or 10^p carried to 10^(p-1) at
+# E + 1). None also for a number that is not normal, a p out of range, or
+# an s past 22.
+
+# 10^k, k to 22 (a NaN past it)
+def p10(+k: U32) -> D.F64:
+  match k:
+    case 0:
+      D.of_bits(1072693248, 0)
+    case 1:
+      D.of_bits(1076101120, 0)
+    case 2:
+      D.of_bits(1079574528, 0)
+    case 3:
+      D.of_bits(1083129856, 0)
+    case 4:
+      D.of_bits(1086556160, 0)
+    case 5:
+      D.of_bits(1090021888, 0)
+    case 6:
+      D.of_bits(1093567616, 0)
+    case 7:
+      D.of_bits(1097011920, 0)
+    case 8:
+      D.of_bits(1100470148, 0)
+    case 9:
+      D.of_bits(1104006501, 0)
+    case 10:
+      D.of_bits(1107468383, 536870912)
+    case 11:
+      D.of_bits(1110919286, 3892314112)
+    case 12:
+      D.of_bits(1114446484, 2717908992)
+    case 13:
+      D.of_bits(1117925532, 3846176768)
+    case 14:
+      D.of_bits(1121369284, 512753664)
+    case 15:
+      D.of_bits(1124887541, 640942080)
+    case 16:
+      D.of_bits(1128383353, 937459712)
+    case 17:
+      D.of_bits(1131820119, 2245566464)
+    case 18:
+      D.of_bits(1135329645, 1733216256)
+    case 19:
+      D.of_bits(1138841828, 1620131072)
+    case 20:
+      D.of_bits(1142271773, 2025163840)
+    case 21:
+      D.of_bits(1145772772, 3605196624)
+    case 22:
+      D.of_bits(1149300943, 105764242)
+    case _:
+      D.nan()
+
+# 10^k as a U32, k to 9
+def p10u(+k: U32) -> U32:
+  match k:
+    case 0:
+      1
+    case 1:
+      10
+    case 2:
+      100
+    case 3:
+      1000
+    case 4:
+      10000
+    case 5:
+      100000
+    case 6:
+      1000000
+    case 7:
+      10000000
+    case 8:
+      100000000
+    case _:
+      1000000000
+
+# 0.5 and 2^-20
+def half() -> D.F64:
+  D.of_bits(1071644672, 0)
+
+def tiny() -> D.F64:
+  D.of_bits(1051721728, 0)
+
+# n without the zeros at its end (zero: its last digit is one)
+def sig.strip(f: Nat, zero: Bool, +n: U32) -> U32:
+  match f zero:
+    case 0n _:
+      n
+    case 1n+g False{}:
+      n
+    case 1n+g True{}:
+      +q = U32.div(n, 10)
+      sig.strip(g, U32.is_eq(U32.mod(q, 10), 0), q)
+
+def sig.of(+n: U32, +k: Nat) -> Digits:
+  Digits{dig.go(10n, False{}, sig.strip(9n, U32.is_eq(U32.mod(n, 10), 0), n), []), k}
+
+# the p digits n at exponent e (offset by 1000): 0.n 10^(e + 1); 10^p is
+# the carry
+def sig.end(+n: U32, +top: U32, +e: Nat) -> Digits:
+  Bool.pick(Digits, U32.is_eq(n, top), Digits{[1n], Nat.add(e, 2n)}, sig.of(n, Nat.add(e, 1n)))
+
+def sig.pick(down: Bool, up: Bool, +n: U32, +top: U32, +e: Nat) -> Maybe<&2, Digits>:
+  match down up:
+    case True{} _:
+      Some{sig.end(n, top, e)}
+    case False{} True{}:
+      Some{sig.end(U32.add(n, 1), top, e)}
+    case False{} False{}:
+      None{}
+
+def sig.round(+v: D.F64, +p: U32, +e: Nat) -> Maybe<&2, Digits>:
+  +f = D.floor(v)
+  +fr = D.sub(v, f)
+  sig.pick(D.lt(fr, D.sub(half(), tiny())), D.lt(D.add(half(), tiny()), fr), u32_of(D.to_u32(f)), p10u(p), e)
+
+# s = p - 1 - e is from -22 to 22
+def sig.ok(+p: U32, +e: Nat) -> Bool:
+  +t = Nat.add(999n, U32.to_nat(p))
+  Nat.is_le(Bool.pick(Nat, Nat.is_ge(t, e), Nat.sub(t, e), Nat.sub(e, t)), 22n)
+
+# a 10^(p - 1 - e), e offset by 1000
+def sig.v(+a: D.F64, +p: U32, +e: Nat) -> D.F64:
+  +t = Nat.add(999n, U32.to_nat(p))
+  +up = Nat.is_ge(t, e)
+  +k = p10(U32.from_nat(Bool.pick(Nat, up, Nat.sub(t, e), Nat.sub(e, t))))
+  Bool.pick(D.F64, up, D.mul(a, k), D.div(a, k))
+
+# the trial at e is in: ok (sig.ok), low (v below 10^(p-1)), in (v below
+# 10^p) and v; f more trials to go
+def sig.go(f: Nat, ok: Bool, low: Bool, in: Bool, +v: D.F64, +a: D.F64, +p: U32, +e: Nat) -> Maybe<&2, Digits>:
+  match f ok low in:
+    case _ False{} _ _:
+      None{}
+    case _ True{} False{} True{}:
+      sig.round(v, p, e)
+    case 0n True{} _ _:
+      None{}
+    case 1n+g True{} True{} _:
+      +e2 = Nat.sub(e, 1n)
+      +v2 = sig.v(a, p, e2)
+      sig.go(g, sig.ok(p, e2), D.lt(v2, p10(U32.sub(p, 1))), D.lt(v2, p10(p)), v2, a, p, e2)
+    case 1n+g True{} False{} False{}:
+      +e2 = Nat.add(e, 1n)
+      +v2 = sig.v(a, p, e2)
+      sig.go(g, sig.ok(p, e2), D.lt(v2, p10(U32.sub(p, 1))), D.lt(v2, p10(p)), v2, a, p, e2)
+
+# floor(log10 a) offset by 1000, or one off: a's binary exponent times
+# 0.30103
+def sig.guess(+ef: Nat) -> Nat:
+  Bool.pick(Nat, Nat.is_ge(ef, 1023n),
+    Nat.add(1000n, Nat.div(Nat.mul(Nat.sub(ef, 1023n), 30103n), 100000n)),
+    Nat.sub(1000n, Nat.div(Nat.add(Nat.mul(Nat.sub(1023n, ef), 30103n), 99999n), 100000n)))
+
+def sig.start(ok: Bool, +a: D.F64, +p: U32) -> Maybe<&2, Digits>:
+  match ok:
+    case False{}:
+      None{}
+    case True{}:
+      +e = sig.guess(D.exp_field(a))
+      +v = sig.v(a, p, e)
+      sig.go(4n, sig.ok(p, e), D.lt(v, p10(U32.sub(p, 1))), D.lt(v, p10(p)), v, a, p, e)
+
+def sig(+p: U32, +x: D.F64) -> Maybe<&2, Digits>:
+  sig.start(Bool.and(D.is_normal(x), Bool.and(U32.is_le(1, p), U32.is_le(p, 9))), D.abs(x), p)
 
 # ---- the texts ----
 
@@ -390,3 +582,38 @@ def efloat_of(+dec: Nat, d: Digits) -> String:
 # with dec decimals ("1e4", no point, at 0)
 def efloat(+dec: Nat, +x: D.F64) -> String:
   DB.db.if(String, D.is_nan(x), u => "NaN", u => sign(x) ++ DB.db.if(String, D.is_finite(x), v => DB.db.if(String, D.is_zero(x), w => efloat_zero(dec), w => efloat_of(dec, digits(x))), v => "Infinity"))
+
+# ---- a number written with a few digits, then read ----
+
+# 2^53
+def two53() -> D.F64:
+  D.of_bits(1128267776, 0)
+
+def plain.of(d: Maybe<&2, Digits>, +x: D.F64) -> Maybe<&2, String>:
+  match d:
+    case None{}:
+      None{}
+    case Some{g}:
+      Some{sign(x) ++ whole(g)}
+
+def plain.at(small: Bool, +p: U32, +x: D.F64) -> Maybe<&2, String>:
+  match small:
+    case False{}:
+      None{}
+    case True{}:
+      plain.of(sig(p, x), x)
+
+# aeson's text of the double that x's text with p significant digits
+# (printf's %.<p>g, or %.<p-1>e) reads back as, when sig settles x's
+# digits and |x| is below 2^53: aeson(Dec.read(Fmt.format(Fmt.spec(
+# "%.<p>g"), x))) without either. That text is a decimal d of p digits at
+# most (9), so the double y nearest to it has d for its shortest digits:
+# two decimals of up to 15 digits never read as one normal double, and d
+# is not half way between two doubles, where GHC's digits leave the
+# interval's edge out and are longer (2.4202498e20 reads as a double
+# shown 2.4202497999999998e20). Below 2^53 a half way point has 54 bits,
+# and d has fewer: a whole d is below 2^53, and a d with a fraction that
+# is a binary one is n / 2^j with n below 10^9. The sign is x's, as the
+# text's is.
+def plain(+p: U32, +x: D.F64) -> Maybe<&2, String>:
+  plain.at(D.lt(D.abs(x), two53()), p, x)
