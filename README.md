@@ -198,8 +198,11 @@ that passes gives the same digits: below 2^50 at most one decimal of k
 places lies in x's rounding interval, and never on its edge. One
 thread, vanilla Bend (soft doubles): 46 microseconds a number the exact
 way, 6 the short way. AASpectra opening a project and writing its
-answer of 23,000 numbers, nearly all of them short (its natives build):
-3.46 s before, 0.61 s now, the same bytes. Checked: the oracle
+answer of 23,000 numbers, nearly all of them short (its flake's natives
+build, bend-libm 5d96e78 against this): 1.57 s before, 0.59 s now, the
+same bytes (the commit that brought the short way says 3.46 s to
+0.61 s: that "before" was a build whose Dec lacked its own short way,
+not the flake's). Checked: the oracle
 above on eight seeds of 10,000 draws with a fifth kind (up to 15 digits
 over 10^k, k to 24), 0 differences; `test/ShowShort.bend`, the short
 way against the exact way on 320,000 drawn doubles, 0 differences (it
