@@ -419,11 +419,15 @@ and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
   `solve_spd` where both answer, the state of two stopped matrices (one
   after a row swap) and each stop; three planted mistakes caught.
 * `normal_equations(cols, y, w)` builds `(Xᵀ W X, Xᵀ W y)` accumulating
-  each entry in exact point order `i = 0..m-1`, four entries a pass over
-  lent columns and no list made (`normal_kernel`: it counts the lengths
-  first, a walk of each list, and sums lists of one length that way;
-  `normal_kernel_even` is the sums alone, for a caller that has counted;
-  `normal_kernel_tree` evaluates the independent lower-triangle and
+  each entry in exact point order `i = 0..m-1`, four entries a pass
+  (`normal_kernel`: it counts the lengths first, a walk of each list, and
+  sums lists of one length that way; `normal_kernel_even` is the sums
+  alone, for a caller that has counted: each list is written once into
+  two `Array<U32>`, its numbers' lo and hi words, and the sums read
+  those, since a list a fit shares is read through a count cell a node
+  and a pass on six such lists mostly waits for memory;
+  `normal_kernel_lists` is those sums on the lists themselves, as they
+  were before; `normal_kernel_tree` evaluates the independent lower-triangle and
   right-hand-side entries in parallel balanced binary trees, the same
   numbers, slower at a fit's sizes because each job owns and counts its
   columns: now only the path of lists of several lengths). `test/NormalSame`

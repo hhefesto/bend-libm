@@ -2,7 +2,8 @@ import Base
 import ../Linear.bend as L
 import ../../bend-collections/src/math/f64.bend as D
 
-# Linear.normal_kernel (four sums a pass on lent lists) against
+# Linear.normal_kernel (four sums a pass, on the columns as flat arrays;
+# normal_kernel_lists, the same on the lists, is held to it too) against
 # normal_kernel_tree (each entry its own sum), bit for bit: 0 to 11
 # columns of 37 drawn doubles, and columns, y and w of unequal lengths.
 
@@ -51,7 +52,7 @@ def at(+k: Nat, +len: Nat, +ragged: Nat, +s: U32) -> Bool:
   +cs = cols(k, len, ragged, s)
   +y = col(Nat.add(len, ragged), U32.add(s, 3))
   +w = col(len, U32.add(s, 5))
-  same(L.normal_kernel(cs, y, w), L.normal_kernel_tree(cs, y, w))
+  Bool.and(same(L.normal_kernel(cs, y, w), L.normal_kernel_tree(cs, y, w)), Bool.or(Bool.not(Nat.is_eq(ragged, 0n)), same(L.normal_kernel_lists(cs, y, w), L.normal_kernel_even(cs, y, w))))
 
 def all(k: Nat, +s: U32) -> Bool:
   match k:

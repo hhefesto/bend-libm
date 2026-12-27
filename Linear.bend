@@ -9,7 +9,7 @@ import ../bend-collections/src/math/f64.bend as D
 #                                  (Numerical Recipes gaussj / normal equations)
 #   normal_equations(cols, y, w)   weighted normal equations (X^T W X, X^T W y),
 #                                  accumulated in point order i = 0..m-1, four
-#                                  entries a pass on lent columns (normal_kernel_tree:
+#                                  entries a pass on flat columns (normal_kernel_tree:
 #                                  the entries as jobs in parallel halves)
 #   bounded_linear(cols, y, w, ps) active-set bounded weighted linear least squares
 #                                  (Fixed, Free, Limited bounds)
@@ -935,8 +935,9 @@ def nk_cnt(+cols: List<&2, List<&2, D.F64>>, +acc: Nat) -> Nat:
     case Con{c, t}:
       nk_cnt(t, 1n+acc)
 
-# the sums of lists of one length
-def normal_kernel_even(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+# the sums of lists of one length, on the lists themselves (what
+# normal_kernel_even was; test/NormalSame holds the flat one to it)
+def normal_kernel_lists(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
   +n = nk_cnt(cols, 0n)
   +nn = Nat.mul(n, n)
   +all = Nat.add(nn, n)
@@ -945,6 +946,245 @@ def normal_kernel_even(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w
   _ = y
   _ = w
   nk_split(nn, dump_f(all, mat))
+
+# ---- the same sums on flat columns ----
+
+# A list of doubles shared by a fit is read through two cells a number
+# (its node's count and the number's own), six lists a pass: most of a
+# pass was waiting for memory. So each list is first written once into two
+# Array<U32> (its numbers' lo words and hi words), and the sums read
+# those. They are nk_dot4's sums, to the bit: u[i] = col_j[i] * w[i], then
+# u[i] * v[i] added in point order, each sum in its own accumulator, four
+# sums a pass.
+#
+# An array has one owner and a def reads one word of it a round (the word
+# comes back beside the array), so a pass holds each of its arrays once:
+# u is an array of its own, made once a row, and row j's other factors
+# are the columns j, j - 1 .. 0 taken four at a time off a chain, then one
+# at a time (a pass of one sum) for the three or fewer left, then y.
+
+# a list's numbers as words
+type Wd is Type:
+  Wd{lo: Array<U32>, hi: Array<U32>}
+
+# columns, each a Wd
+type Cs is Type:
+  CNil{}
+  CCon{lo: Array<U32>, hi: Array<U32>, rest: Cs}
+
+def nm_len(+xs: List<&2, D.F64>, +acc: U32) -> U32:
+  match xs:
+    case Nil{}:
+      acc
+    case Con{x, t}:
+      nm_len(t, U32.add(acc, 1))
+
+def nm_word(lo: Array<U32>, hi: Array<U32>, +i: U32, x: D.F64) -> Wd:
+  match x:
+    case D.Bits{+l, +h}:
+      Wd{Array.set(U32, lo, i, l), Array.set(U32, hi, i, h)}
+
+def nm_load(+xs: List<&2, D.F64>, p: Wd, +i: U32) -> Wd:
+  match xs p:
+    case Nil{} q:
+      q
+    case Con{x, t} Wd{lo, hi}:
+      nm_load(t, nm_word(lo, hi, i, x), U32.add(i, 1))
+
+def nm_cons(p: Wd, rest: Cs) -> Cs:
+  match p:
+    case Wd{lo, hi}:
+      CCon{lo, hi, rest}
+
+def nm_rev(xs: Cs, acc: Cs) -> Cs:
+  match xs:
+    case CNil{}:
+      acc
+    case CCon{lo, hi, r}:
+      nm_rev(r, CCon{lo, hi, acc})
+
+# the columns loaded, the last first (d: an array's depth)
+def nm_all(+cols: List<&2, List<&2, D.F64>>, +d: Nat, acc: Cs) -> Cs:
+  match cols:
+    case Nil{}:
+      acc
+    case Con{c, t}:
+      nm_all(t, d, nm_cons(nm_load(c, Wd{[0 : U32^d], [0 : U32^d]}, 0), acc))
+
+type U6 is Type:
+  U6{cl: Array<U32>, ch: Array<U32>, wl: Array<U32>, wh: Array<U32>, ul: Array<U32>, uh: Array<U32>}
+
+# u[i] = c[i] * w[i] for the m points from i on (each array comes with
+# its word at i)
+def nm_u(m: Nat, +i: U32, cl: Array<U32> & U32, ch: Array<U32> & U32, wl: Array<U32> & U32, wh: Array<U32> & U32, ul: Array<U32>, uh: Array<U32>) -> U6:
+  match m:
+    case 0n:
+      (a, xl) = cl
+      (b, xh) = ch
+      (c, vl) = wl
+      (e, vh) = wh
+      U6{a, b, c, e, ul, uh}
+    case 1n+q:
+      (a, +xl) = cl
+      (b, +xh) = ch
+      (c, +vl) = wl
+      (e, +vh) = wh
+      +j = U32.add(i, 1)
+      +u = D.mul(D.of_bits(xh, xl), D.of_bits(vh, vl))
+      nm_u(q, j, a[j], b[j], c[j], e[j], Array.set(U32, ul, i, D.word_lo(u)), Array.set(U32, uh, i, D.word_hi(u)))
+
+type D1 is Type:
+  D1{s: D.F64, ul: Array<U32>, uh: Array<U32>, l: Array<U32>, h: Array<U32>}
+
+# acc + sum u[i] * v[i] over the m points from i on
+def nm_dot1(m: Nat, +i: U32, ul: Array<U32> & U32, uh: Array<U32> & U32, l: Array<U32> & U32, h: Array<U32> & U32, +acc: D.F64) -> D1:
+  match m:
+    case 0n:
+      (a, xl) = ul
+      (b, xh) = uh
+      (c, yl) = l
+      (e, yh) = h
+      D1{acc, a, b, c, e}
+    case 1n+q:
+      (a, +xl) = ul
+      (b, +xh) = uh
+      (c, +yl) = l
+      (e, +yh) = h
+      +j = U32.add(i, 1)
+      nm_dot1(q, j, a[j], b[j], c[j], e[j], D.add(acc, D.mul(D.of_bits(xh, xl), D.of_bits(yh, yl))))
+
+type D4 is Type:
+  D4{s: Q4, ul: Array<U32>, uh: Array<U32>, l1: Array<U32>, h1: Array<U32>, l2: Array<U32>, h2: Array<U32>, l3: Array<U32>, h3: Array<U32>, l4: Array<U32>, h4: Array<U32>}
+
+# four of those sums at once
+def nm_dot4(m: Nat, +i: U32, ul: Array<U32> & U32, uh: Array<U32> & U32, l1: Array<U32> & U32, h1: Array<U32> & U32, l2: Array<U32> & U32, h2: Array<U32> & U32, l3: Array<U32> & U32, h3: Array<U32> & U32, l4: Array<U32> & U32, h4: Array<U32> & U32, +a1: D.F64, +a2: D.F64, +a3: D.F64, +a4: D.F64) -> D4:
+  match m:
+    case 0n:
+      (a, xl) = ul
+      (b, xh) = uh
+      (c1, y1l) = l1
+      (e1, y1h) = h1
+      (c2, y2l) = l2
+      (e2, y2h) = h2
+      (c3, y3l) = l3
+      (e3, y3h) = h3
+      (c4, y4l) = l4
+      (e4, y4h) = h4
+      D4{Q4{a1, a2, a3, a4}, a, b, c1, e1, c2, e2, c3, e3, c4, e4}
+    case 1n+q:
+      (a, +xl) = ul
+      (b, +xh) = uh
+      (c1, +y1l) = l1
+      (e1, +y1h) = h1
+      (c2, +y2l) = l2
+      (e2, +y2h) = h2
+      (c3, +y3l) = l3
+      (e3, +y3h) = h3
+      (c4, +y4l) = l4
+      (e4, +y4h) = h4
+      +j = U32.add(i, 1)
+      +x = D.of_bits(xh, xl)
+      nm_dot4(q, j, a[j], b[j], c1[j], e1[j], c2[j], e2[j], c3[j], e3[j], c4[j], e4[j], D.add(a1, D.mul(x, D.of_bits(y1h, y1l))), D.add(a2, D.mul(x, D.of_bits(y2h, y2l))), D.add(a3, D.mul(x, D.of_bits(y3h, y3l))), D.add(a4, D.mul(x, D.of_bits(y4h, y4l))))
+
+# a row at work: the columns still to multiply (xs: the first is column
+# k, the next k - 1 ..), those done (seen: the lowest first), u, the sums
+type St is Type:
+  St{xs: Cs, seen: Cs, ul: Array<U32>, uh: Array<U32>, a: Array<D.F64>}
+
+# after a pass of four: A[j, k .. k - 3] and their mirrors
+def nm_g4(r: D4, xs: Cs, seen: Cs, a: Array<D.F64>, +j: U32, +k: U32, +nu: U32) -> St:
+  match r:
+    case D4{Q4{+v1, +v2, +v3, +v4}, ul, uh, l1, h1, l2, h2, l3, h3, l4, h4}:
+      St{xs, CCon{l4, h4, CCon{l3, h3, CCon{l2, h2, CCon{l1, h1, seen}}}}, ul, uh, nk_seta(nk_seta(nk_seta(nk_seta(a, j, k, nu, v1), j, U32.sub(k, 1), nu, v2), j, U32.sub(k, 2), nu, v3), j, U32.sub(k, 3), nu, v4)}
+
+# after a pass of one: A[j, k] and its mirror
+def nm_g1(r: D1, xs: Cs, seen: Cs, a: Array<D.F64>, +j: U32, +k: U32, +nu: U32) -> St:
+  match r:
+    case D1{+v, ul, uh, l, h}:
+      St{xs, CCon{l, h, seen}, ul, uh, nk_seta(a, j, k, nu, v)}
+
+# row j's sums with the columns left: four a pass while four are left,
+# then one a pass (fuel: a pass at least a column)
+def nm_grp(fuel: Nat, st: St, +j: U32, +k: U32, +m: Nat, +nu: U32) -> St:
+  match fuel st:
+    case 1n+r St{xs, seen, ul, uh, a}:
+      match xs:
+        case CNil{}:
+          St{CNil{}, seen, ul, uh, a}
+        case CCon{l1, h1, x1}:
+          match x1:
+            case CNil{}:
+              nm_grp(r, nm_g1(nm_dot1(m, 0, ul[0], uh[0], l1[0], h1[0], zero()), CNil{}, seen, a, j, k, nu), j, U32.sub(k, 1), m, nu)
+            case CCon{l2, h2, x2}:
+              match x2:
+                case CNil{}:
+                  nm_grp(r, nm_g1(nm_dot1(m, 0, ul[0], uh[0], l1[0], h1[0], zero()), CCon{l2, h2, CNil{}}, seen, a, j, k, nu), j, U32.sub(k, 1), m, nu)
+                case CCon{l3, h3, x3}:
+                  match x3:
+                    case CNil{}:
+                      nm_grp(r, nm_g1(nm_dot1(m, 0, ul[0], uh[0], l1[0], h1[0], zero()), CCon{l2, h2, CCon{l3, h3, CNil{}}}, seen, a, j, k, nu), j, U32.sub(k, 1), m, nu)
+                    case CCon{l4, h4, x4}:
+                      nm_grp(r, nm_g4(nm_dot4(m, 0, ul[0], uh[0], l1[0], h1[0], l2[0], h2[0], l3[0], h3[0], l4[0], h4[0], zero(), zero(), zero(), zero()), x4, seen, a, j, k, nu), j, U32.sub(k, 4), m, nu)
+    case _ s:
+      s
+
+# the rows: the columns not yet a row's (todo: the next row's first),
+# those that were (done: the last first), y, w, the sums
+type Rw is Type:
+  Rw{todo: Cs, done: Cs, yl: Array<U32>, yh: Array<U32>, wl: Array<U32>, wh: Array<U32>, a: Array<D.F64>}
+
+# b[j] in its cell bi
+def nm_b(r: D1, rest: Cs, done: Cs, wl: Array<U32>, wh: Array<U32>, a: Array<D.F64>, +bi: U32) -> Rw:
+  match r:
+    case D1{+v, ul, uh, yl, yh}:
+      Rw{rest, done, yl, yh, wl, wh, Array.set(D.F64, a, bi, v)}
+
+# a row's end: its columns back as the done ones, then b[j]
+def nm_end(st: St, rest: Cs, yl: Array<U32>, yh: Array<U32>, wl: Array<U32>, wh: Array<U32>, +m: Nat, +bi: U32) -> Rw:
+  match st:
+    case St{xs, seen, ul, uh, a}:
+      nm_b(nm_dot1(m, 0, ul[0], uh[0], yl[0], yh[0], zero()), rest, nm_rev(seen, CNil{}), wl, wh, a, bi)
+
+# row j, its u made: the sums with columns j .. 0, then b[j]
+def nm_row(u: U6, rest: Cs, done: Cs, yl: Array<U32>, yh: Array<U32>, a: Array<D.F64>, +j: U32, +m: Nat, +nu: U32, +nn: U32) -> Rw:
+  match u:
+    case U6{cl, ch, wl, wh, ul, uh}:
+      nm_end(nm_grp(Nat.add(U32.to_nat(j), 2n), St{CCon{cl, ch, done}, CNil{}, ul, uh, a}, j, j, m, nu), rest, yl, yh, wl, wh, m, U32.add(nn, j))
+
+def nm_rows(left: Nat, st: Rw, +j: U32, +m: Nat, +d: Nat, +nu: U32, +nn: U32) -> Rw:
+  match left st:
+    case 1n+r Rw{todo, done, yl, yh, wl, wh, a}:
+      match todo:
+        case CNil{}:
+          Rw{CNil{}, done, yl, yh, wl, wh, a}
+        case CCon{cl, ch, rest}:
+          nm_rows(r, nm_row(nm_u(m, 0, cl[0], ch[0], wl[0], wh[0], [0 : U32^d], [0 : U32^d]), rest, done, yl, yh, a, j, m, nu, nn), U32.add(j, 1), m, d, nu, nn)
+    case _ s:
+      s
+
+def nm_start(y: Wd, w: Wd, todo: Cs, a: Array<D.F64>) -> Rw:
+  match y w:
+    case Wd{yl, yh} Wd{wl, wh}:
+      Rw{todo, CNil{}, yl, yh, wl, wh, a}
+
+def nm_out(st: Rw, +nn: Nat, +all: Nat) -> Normal:
+  match st:
+    case Rw{todo, done, yl, yh, wl, wh, a}:
+      nk_split(nn, dump_f(all, a))
+
+# the sums of lists of one length (the lists are read once each, into
+# their arrays, and dropped here: see nk_dot4 on who owns a list)
+def normal_kernel_even(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+  +n = nk_cnt(cols, 0n)
+  +m = nm_len(y, 0)
+  +d = arr_depth(U32.to_nat(m))
+  +nn = Nat.mul(n, n)
+  +all = Nat.add(nn, n)
+  st = nm_start(nm_load(y, Wd{[0 : U32^d], [0 : U32^d]}, 0), nm_load(w, Wd{[0 : U32^d], [0 : U32^d]}, 0), nm_rev(nm_all(cols, d, CNil{}), CNil{}), Array.new(D.F64, arr_depth(all), zero()))
+  _ = cols
+  _ = y
+  _ = w
+  nm_out(nm_rows(n, st, 0, U32.to_nat(m), d, U32.from_nat(n), U32.from_nat(nn)), nn, all)
 
 # the entries as a tree of jobs run all at once (what normal_kernel was;
 # now only the sums of lists of several lengths, each to its shorter end)
