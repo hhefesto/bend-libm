@@ -419,11 +419,17 @@ and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
   `solve_spd` where both answer, the state of two stopped matrices (one
   after a row swap) and each stop; three planted mistakes caught.
 * `normal_equations(cols, y, w)` builds `(Xᵀ W X, Xᵀ W y)` accumulating
-  each entry in exact point order `i = 0..m-1`, entry after entry on lent
-  columns (`normal_kernel`; `normal_kernel_tree` evaluates the independent
-  lower-triangle and right-hand-side entries in parallel balanced binary
-  trees, the same numbers, slower at a fit's sizes because each job owns
-  and counts its columns). Returns a `Result`: mismatched lengths are
+  each entry in exact point order `i = 0..m-1`, four entries a pass over
+  lent columns and no list made (`normal_kernel`: it counts the lengths
+  first, a walk of each list, and sums lists of one length that way;
+  `normal_kernel_even` is the sums alone, for a caller that has counted;
+  `normal_kernel_tree` evaluates the independent lower-triangle and
+  right-hand-side entries in parallel balanced binary trees, the same
+  numbers, slower at a fit's sizes because each job owns and counts its
+  columns: now only the path of lists of several lengths). `test/NormalSame`
+  holds `normal_kernel` to the tree's bits for 0 to 11 columns, even and
+  ragged; Gauss-Jordan's loops are defs with their state as parameters
+  (no closure made a pass). Returns a `Result`: mismatched lengths are
   errors, not truncated dot products. The packed matrix limit for all
   three entry points above and the bounded fit below is 4096 columns
   (2²⁴ entries); this is not a limit on the number of sample points.

@@ -174,15 +174,24 @@ def cubic(p: Sample, q: Sample, c: D.F64, d: D.F64, +u: D.F64) -> D.F64:
   bend = D.add(D.mul(weight(a), c), D.mul(weight(b), d))
   D.add(linear, D.div(D.mul(bend, D.mul(h, h)), six()))
 
-def seek(h: Nat, t: Tree, +u: D.F64) -> D.F64:
-  match h t:
-    case _ Segment{p, q, c, d}:
+# Down the tree to u's segment, the tree only read: the search is in a
+# when left, else in b, so the side is a match and no node is answered
+# (Bool.pick(Tree, .., l, r) answered one: both sides counted at every
+# level of every lookup).
+def seek(h: Nat, left: Bool, +a: Tree, +b: Tree, +u: D.F64) -> D.F64:
+  match h left a b:
+    case _ True{} Segment{p, q, c, d} _:
       cubic(p, q, c, d, u)
-    case 1n+k Branch{lo, cut, l, r}:
-      seek(k, Bool.pick(Tree, D.lt(u, cut), l, r), u)
-    case _ _:
+    case _ False{} _ Segment{p, q, c, d}:
+      cubic(p, q, c, d, u)
+    case 1n+k True{} Branch{lo, cut, l, r} _:
+      seek(k, D.lt(u, cut), l, r, u)
+    case 1n+k False{} _ Branch{lo, cut, l, r}:
+      seek(k, D.lt(u, cut), l, r, u)
+    case _ _ _ _:
       D.of_bits(2146959360, 0) # malformed tree, unreachable from fit
 
-def at(s: Spline, u: D.F64) -> D.F64:
-  Spline{h, t} = s
-  seek(h, t, u)
+def at(+s: Spline, +u: D.F64) -> D.F64:
+  match s:
+    case Spline{h, t}:
+      seek(h, True{}, t, t, u)

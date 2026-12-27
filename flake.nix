@@ -239,6 +239,8 @@
           p=$!
           bend LinearTest.bend -o linear-test
           ./linear-test
+          bend NormalSame.bend -o normal-same
+          ./normal-same
           wait "$p" || { cat kernel.log; exit 1; }
           grep -Fx 'ALL PROOFS CHECK' kernel.log
         '';

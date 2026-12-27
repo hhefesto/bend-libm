@@ -8,8 +8,8 @@ import ../bend-collections/src/math/f64.bend as D
 #   solve_spd(n, a, b)             same pivot order with signed pivot >= 1e-34
 #                                  (Numerical Recipes gaussj / normal equations)
 #   normal_equations(cols, y, w)   weighted normal equations (X^T W X, X^T W y),
-#                                  accumulated in point order i = 0..m-1, entry
-#                                  after entry on lent columns (normal_kernel_tree:
+#                                  accumulated in point order i = 0..m-1, four
+#                                  entries a pass on lent columns (normal_kernel_tree:
 #                                  the entries as jobs in parallel halves)
 #   bounded_linear(cols, y, w, ps) active-set bounded weighted linear least squares
 #                                  (Fixed, Free, Limited bounds)
@@ -226,46 +226,52 @@ def piv_k_act(z: Bool, gt1: Bool, +n: U32, +j: U32, +k: U32, a: Array<D.F64>, p:
     case False{} False{}:
       (a, p)
 
-def piv_k_next(ap: Array<D.F64> & Piv, piv1: Array<U32>, rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+# The scan's loops carry their arrays and the pivot so far as one
+# parameter (st), taken apart at each turn and made again by the turn's
+# own def: no closure is made (a continuation a cell was, n^3 of them a
+# solve).
+def piv_k_pack(ap: Array<D.F64> & Piv, piv1: Array<U32>) -> Array<D.F64> & (Array<U32> & Piv):
   match ap:
     case (a1, p1):
-      rec(a1, piv1, p1)
+      (a1, (piv1, p1))
 
-def piv_k_got(+n: U32, +j: U32, +k: U32, a: Array<D.F64>, p: Piv, r: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+def piv_k_got(+n: U32, +j: U32, +k: U32, a: Array<D.F64>, p: Piv, r: Array<U32> & U32) -> Array<D.F64> & (Array<U32> & Piv):
   match r:
     case (piv1, +pk):
-      piv_k_next(piv_k_act(U32.is_eq(pk, 0), U32.is_gt(pk, 1), n, j, k, a, p), piv1, rec)
+      piv_k_pack(piv_k_act(U32.is_eq(pk, 0), U32.is_gt(pk, 1), n, j, k, a, p), piv1)
 
-def piv_k_loop(rem: Nat, +n: U32, +j: U32, +k: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
+def piv_k_loop(rem: Nat, +n: U32, +j: U32, +k: U32, st: Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
   match rem:
     case 0n:
-      (a, (piv, p))
+      st
     case 1n+q:
-      piv_k_got(n, j, k, a, p, Array.get(U32, piv, k), a1 => piv1 => p1 => piv_k_loop(q, n, j, U32.add(k, 1), a1, piv1, p1))
+      match st:
+        case (a, (piv, p)):
+          piv_k_loop(q, n, j, U32.add(k, 1), piv_k_got(n, j, k, a, p, Array.get(U32, piv, k)))
 
 def piv_j_run(skip: Bool, +n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
   match skip:
     case True{}:
       (a, (piv, p))
     case False{}:
-      piv_k_loop(n_nat, n, j, 0, a, piv, p)
+      piv_k_loop(n_nat, n, j, 0, (a, (piv, p)))
 
-def piv_j_next(res: Array<D.F64> & (Array<U32> & Piv), rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
-  match res:
-    case (a1, (piv1, p1)):
-      rec(a1, piv1, p1)
-
-def piv_j_got(+n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, p: Piv, r: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Piv -> Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
+def piv_j_got(+n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, p: Piv, r: Array<U32> & U32) -> Array<D.F64> & (Array<U32> & Piv):
   match r:
     case (piv1, +pj):
-      piv_j_next(piv_j_run(U32.is_eq(pj, 1), n_nat, n, j, a, piv1, p), rec)
+      piv_j_run(U32.is_eq(pj, 1), n_nat, n, j, a, piv1, p)
 
-def piv_j_loop(rem: Nat, +n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
+def piv_j_go(rem: Nat, +n_nat: Nat, +n: U32, +j: U32, st: Array<D.F64> & (Array<U32> & Piv)) -> Array<D.F64> & (Array<U32> & Piv):
   match rem:
     case 0n:
-      (a, (piv, p))
+      st
     case 1n+q:
-      piv_j_got(n_nat, n, j, a, p, Array.get(U32, piv, j), a1 => piv1 => p1 => piv_j_loop(q, n_nat, n, U32.add(j, 1), a1, piv1, p1))
+      match st:
+        case (a, (piv, p)):
+          piv_j_go(q, n_nat, n, U32.add(j, 1), piv_j_got(n_nat, n, j, a, p, Array.get(U32, piv, j)))
+
+def piv_j_loop(rem: Nat, +n_nat: Nat, +n: U32, +j: U32, a: Array<D.F64>, piv: Array<U32>, p: Piv) -> Array<D.F64> & (Array<U32> & Piv):
+  piv_j_go(rem, n_nat, n, j, (a, (piv, p)))
 
 def swap_row_loop(rem: Nat, +n: U32, +r: U32, +c: U32, +k: U32, a: Array<D.F64>) -> Array<D.F64>:
   match rem:
@@ -338,17 +344,17 @@ def elim_j_if(same: Bool, +n_nat: Nat, +n: U32, +c: U32, +j: U32, a: Array<D.F64
     case False{}:
       elim_j_with_fac(n_nat, n, c, j, b, Array.get(D.F64, a, U32.add(U32.mul(j, n), c)))
 
-def elim_j_next(ab: Array<D.F64> & Array<D.F64>, rec: Array<D.F64> -> Array<D.F64> -> Array<D.F64> & Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
-  match ab:
-    case (a1, b1):
-      rec(a1, b1)
-
-def elim_j_loop(rem: Nat, +n_nat: Nat, +n: U32, +c: U32, +j: U32, a: Array<D.F64>, b: Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
+def elim_j_go(rem: Nat, +n_nat: Nat, +n: U32, +c: U32, +j: U32, ab: Array<D.F64> & Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
   match rem:
     case 0n:
-      (a, b)
+      ab
     case 1n+q:
-      elim_j_next(elim_j_if(U32.is_eq(j, c), n_nat, n, c, j, a, b), a1 => b1 => elim_j_loop(q, n_nat, n, c, U32.add(j, 1), a1, b1))
+      match ab:
+        case (a, b):
+          elim_j_go(q, n_nat, n, c, U32.add(j, 1), elim_j_if(U32.is_eq(j, c), n_nat, n, c, j, a, b))
+
+def elim_j_loop(rem: Nat, +n_nat: Nat, +n: U32, +c: U32, +j: U32, a: Array<D.F64>, b: Array<D.F64>) -> Array<D.F64> & Array<D.F64>:
+  elim_j_go(rem, n_nat, n, c, j, (a, b))
 
 def pivot_bad(spd: Bool, +piv: D.F64) -> Bool:
   +too_small = Bool.pick(Bool, spd, D.lt(piv, pivot_eps()), D.lt(D.abs(piv), pivot_eps()))
@@ -429,23 +435,33 @@ def swap_cols_if(diff: Bool, +n_nat: Nat, +n: U32, +r: U32, +c: U32, a: Array<D.
     case True{}:
       swap_col_loop(n_nat, n, r, c, 0, a)
 
-def unscramble_col(+n_nat: Nat, +n: U32, +r: U32, a: Array<D.F64>, rows: Array<U32>, rc: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Array<U32> -> Array<D.F64>) -> Array<D.F64>:
+def unscramble_col(+n_nat: Nat, +n: U32, +r: U32, a: Array<D.F64>, rows: Array<U32>, rc: Array<U32> & U32) -> Array<D.F64> & (Array<U32> & Array<U32>):
   match rc:
     case (cols1, +c):
-      rec(swap_cols_if(U32.is_ne(r, c), n_nat, n, r, c, a), rows, cols1)
+      (swap_cols_if(U32.is_ne(r, c), n_nat, n, r, c, a), (rows, cols1))
 
-def unscramble_row(+n_nat: Nat, +n: U32, +idx: U32, a: Array<D.F64>, cols: Array<U32>, rr: Array<U32> & U32, rec: Array<D.F64> -> Array<U32> -> Array<U32> -> Array<D.F64>) -> Array<D.F64>:
+def unscramble_row(+n_nat: Nat, +n: U32, +idx: U32, a: Array<D.F64>, cols: Array<U32>, rr: Array<U32> & U32) -> Array<D.F64> & (Array<U32> & Array<U32>):
   match rr:
     case (rows1, +r):
-      unscramble_col(n_nat, n, r, a, rows1, Array.get(U32, cols, idx), rec)
+      unscramble_col(n_nat, n, r, a, rows1, Array.get(U32, cols, idx))
 
-def unscramble_loop(rem: Nat, +n_nat: Nat, +n: U32, a: Array<D.F64>, rows: Array<U32>, cols: Array<U32>) -> Array<D.F64>:
+def unscramble_go(rem: Nat, +n_nat: Nat, +n: U32, st: Array<D.F64> & (Array<U32> & Array<U32>)) -> Array<D.F64> & (Array<U32> & Array<U32>):
   match rem:
     case 0n:
-      a
+      st
     case 1n++q:
-      +idx = U32.from_nat(q)
-      unscramble_row(n_nat, n, idx, a, cols, Array.get(U32, rows, idx), a1 => r1 => c1 => unscramble_loop(q, n_nat, n, a1, r1, c1))
+      match st:
+        case (a, (rows, cols)):
+          +idx = U32.from_nat(q)
+          unscramble_go(q, n_nat, n, unscramble_row(n_nat, n, idx, a, cols, Array.get(U32, rows, idx)))
+
+def unscramble_fin(st: Array<D.F64> & (Array<U32> & Array<U32>)) -> Array<D.F64>:
+  match st:
+    case (a, (rows, cols)):
+      a
+
+def unscramble_loop(rem: Nat, +n_nat: Nat, +n: U32, a: Array<D.F64>, rows: Array<U32>, cols: Array<U32>) -> Array<D.F64>:
+  unscramble_fin(unscramble_go(rem, n_nat, n, (a, (rows, cols))))
 
 def finish_checked(ok: Bool, x: List<&2, D.F64>, inv: List<&2, D.F64>) -> Result<&2, &2, Err, Solved>:
   match ok:
@@ -789,58 +805,149 @@ def fill_sym(vs: List<&2, AVal>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
       a2 = Array.set(D.F64, a1, U32.add(U32.mul(k, nu), j), v)
       fill_sym(t, nu, a2)
 
-# The same sums, one after another, the columns only read (never owned:
-# a column that a job held was counted node by node as its sum took it).
-# nk_dot_a and nk_dot_y are dot_a and dot_y on lent lists.
-def nk_dot_a(+cj: List<&2, D.F64>, +ck: List<&2, D.F64>, +w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
-  match cj ck w:
-    case Con{xj, tj} Con{xk, tk} Con{wi, tw}:
-      nk_dot_a(tj, tk, tw, D.add(acc, D.mul(D.mul(xj, wi), xk)))
+# The same sums on lent lists (never owned: a column that a job held was
+# counted node by node as its sum took it), four sums a pass and no list
+# made. Row j's sums all have the factor wt[i] = col_j[i] * w[i]: A[j, k]
+# adds wt[i] * col_k[i] and b[j] adds y[i] * wt[i] (the product's two
+# orders are the same bits), so a pass walks col_j, w and four of col_0 ..
+# col_j, y at once, wt[i] made once a point and each sum in its own
+# accumulator in point order: the numbers are the ones the sums made one
+# by one, and the four chains of additions run in the machine side by
+# side.
+
+# (The compiler lends a list to a def only while no caller hands it the
+# list at its last use: one such caller, and the def owns the list for
+# all, taking each node apart as it reads. So normal_kernel_even drops
+# cols, y and w after the rows are summed: every walk below reads lists
+# that have a later use, whoever calls normal_kernel and with what. And
+# no walk names a list again after matching it: see nk_dot4.)
+
+# acc + sum (u[i] * w[i]) * v[i], to the first end of the three
+def nk_dot(+u: List<&2, D.F64>, +w: List<&2, D.F64>, +v: List<&2, D.F64>, +acc: D.F64) -> D.F64:
+  match u w v:
+    case Con{x, tu} Con{wi, tw} Con{y, tv}:
+      nk_dot(tu, tw, tv, D.add(acc, D.mul(D.mul(x, wi), y)))
     case _ _ _:
       acc
 
-def nk_dot_y(+cj: List<&2, D.F64>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
-  match cj y w:
-    case Con{xj, tj} Con{yi, ty} Con{wi, tw}:
-      nk_dot_y(tj, ty, tw, D.add(acc, D.mul(yi, D.mul(xj, wi))))
-    case _ _ _:
-      acc
+type Q4 is Data:
+  Q4{a: D.F64, b: D.F64, c: D.F64, d: D.F64}
 
-# row j's entries A[j, k], k = 0..j (left counts them), and their mirrors
-def nk_row(+ks: List<&2, List<&2, D.F64>>, left: Nat, +j: U32, +k: U32, +cj: List<&2, D.F64>, +w: List<&2, D.F64>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
-  match ks left:
-    case Con{ck, t} 1n+p:
-      +v = nk_dot_a(cj, ck, w, zero())
-      a1 = Array.set(D.F64, a, U32.add(U32.mul(j, nu), k), v)
-      a2 = Array.set(D.F64, a1, U32.add(U32.mul(k, nu), j), v)
-      nk_row(t, p, j, U32.add(k, 1), cj, w, nu, a2)
-    case _ _:
-      a
+# nk_dot of u and w with each of four lists of their length (to the first
+# end of the six: normal_kernel sums this way only lists of one length).
+# The lists are never used whole after they are matched: a matched list
+# named again is put together again from its parts, which makes the def
+# its owner.
+def nk_dot4(+u: List<&2, D.F64>, +w: List<&2, D.F64>, +v1: List<&2, D.F64>, +v2: List<&2, D.F64>, +v3: List<&2, D.F64>, +v4: List<&2, D.F64>, +a1: D.F64, +a2: D.F64, +a3: D.F64, +a4: D.F64) -> Q4:
+  match u w v1 v2 v3 v4:
+    case Con{x, tu} Con{wi, tw} Con{y1, t1} Con{y2, t2} Con{y3, t3} Con{y4, t4}:
+      +xw = D.mul(x, wi)
+      nk_dot4(tu, tw, t1, t2, t3, t4, D.add(a1, D.mul(xw, y1)), D.add(a2, D.mul(xw, y2)), D.add(a3, D.mul(xw, y3)), D.add(a4, D.mul(xw, y4)))
+    case _ _ _ _ _ _:
+      Q4{a1, a2, a3, a4}
 
-def nk_rows(+js: List<&2, List<&2, D.F64>>, +all: List<&2, List<&2, D.F64>>, +j: U32, +w: List<&2, D.F64>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
+# A[j, k] and its mirror
+def nk_seta(a: Array<D.F64>, +j: U32, +k: U32, +nu: U32, +v: D.F64) -> Array<D.F64>:
+  Array.set(D.F64, Array.set(D.F64, a, U32.add(U32.mul(j, nu), k), v), U32.add(U32.mul(k, nu), j), v)
+
+def nk_put4(q: Q4, +j: U32, +k: U32, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match q:
+    case Q4{+v1, +v2, +v3, +v4}:
+      nk_seta(nk_seta(nk_seta(nk_seta(a, j, k, nu, v1), j, U32.add(k, 1), nu, v2), j, U32.add(k, 2), nu, v3), j, U32.add(k, 3), nu, v4)
+
+# the row's last sums: three, two or one of A's, then b[j] (cell bi)
+def nk_put3(q: Q4, +j: U32, +k: U32, +nu: U32, +bi: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match q:
+    case Q4{+v1, +v2, +v3, +vb}:
+      Array.set(D.F64, nk_seta(nk_seta(nk_seta(a, j, k, nu, v1), j, U32.add(k, 1), nu, v2), j, U32.add(k, 2), nu, v3), bi, vb)
+
+def nk_put2(q: Q4, +j: U32, +k: U32, +nu: U32, +bi: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match q:
+    case Q4{+v1, +v2, +vb, _}:
+      Array.set(D.F64, nk_seta(nk_seta(a, j, k, nu, v1), j, U32.add(k, 1), nu, v2), bi, vb)
+
+def nk_put1(q: Q4, +j: U32, +k: U32, +nu: U32, +bi: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match q:
+    case Q4{+v1, +vb, _, _}:
+      Array.set(D.F64, nk_seta(a, j, k, nu, v1), bi, vb)
+
+# left of A's sums to go (under four: columns c1 .. c_left, the others
+# any list), then b[j]; cj: the row's column
+def nk_tail(left: Nat, +c1: List<&2, D.F64>, +c2: List<&2, D.F64>, +c3: List<&2, D.F64>, +y: List<&2, D.F64>, +cj: List<&2, D.F64>, +w: List<&2, D.F64>, +j: U32, +k: U32, +nu: U32, +bi: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match left:
+    case 3n:
+      nk_put3(nk_dot4(cj, w, c1, c2, c3, y, zero(), zero(), zero(), zero()), j, k, nu, bi, a)
+    case 2n:
+      nk_put2(nk_dot4(cj, w, c1, c2, y, y, zero(), zero(), zero(), zero()), j, k, nu, bi, a)
+    case 1n:
+      nk_put1(nk_dot4(cj, w, c1, y, y, y, zero(), zero(), zero(), zero()), j, k, nu, bi, a)
+    case _:
+      Array.set(D.F64, a, bi, nk_dot(cj, w, y, zero()))
+
+# the sums a tail makes of left with have columns in hand: left, or none
+# (only b[j]) where the columns ran out first
+def nk_few(+left: U32, +have: U32) -> Nat:
+  U32.to_nat(Bool.pick(U32, U32.is_le(left, have), left, 0))
+
+# row j's sums A[j, k .. j] (left of them; four: at least four) and b[j].
+# The columns are matched one at a time and passed on as they were
+# matched (c1 .. c4, never ks again: see nk_dot4).
+def nk_row(+ks: List<&2, List<&2, D.F64>>, four: Bool, +left: U32, +y: List<&2, D.F64>, +cj: List<&2, D.F64>, +w: List<&2, D.F64>, +j: U32, +k: U32, +nu: U32, +bi: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match ks:
+    case Con{c1, t1}:
+      match t1:
+        case Con{c2, t2}:
+          match t2:
+            case Con{c3, t3}:
+              match t3:
+                case Con{c4, t}:
+                  match four:
+                    case True{}:
+                      +l2 = U32.sub(left, 4)
+                      nk_row(t, U32.is_le(4, l2), l2, y, cj, w, j, U32.add(k, 4), nu, bi, nk_put4(nk_dot4(cj, w, c1, c2, c3, c4, zero(), zero(), zero(), zero()), j, k, nu, a))
+                    case False{}:
+                      nk_tail(nk_few(left, 3), c1, c2, c3, y, cj, w, j, k, nu, bi, a)
+                case Nil{}:
+                  nk_tail(nk_few(left, 3), c1, c2, c3, y, cj, w, j, k, nu, bi, a)
+            case Nil{}:
+              nk_tail(nk_few(left, 2), c1, c2, y, y, cj, w, j, k, nu, bi, a)
+        case Nil{}:
+          nk_tail(nk_few(left, 1), c1, y, y, y, cj, w, j, k, nu, bi, a)
+    case Nil{}:
+      nk_tail(0n, y, y, y, y, cj, w, j, k, nu, bi, a)
+
+# the rows from j on; b[j] goes in cell nn + j
+def nk_rows(+js: List<&2, List<&2, D.F64>>, +all: List<&2, List<&2, D.F64>>, +j: U32, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +nu: U32, +nn: U32, a: Array<D.F64>) -> Array<D.F64>:
   match js:
     case Nil{}:
       a
     case Con{cj, t}:
-      nk_rows(t, all, U32.add(j, 1), w, nu, nk_row(all, Nat.add(U32.to_nat(j), 1n), j, 0, cj, w, nu, a))
+      +left = U32.add(j, 1)
+      nk_rows(t, all, left, y, w, nu, nn, nk_row(all, U32.is_le(4, left), left, y, cj, w, j, 0, nu, U32.add(nn, j), a))
 
-def nk_b(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> List<&2, D.F64>:
+def nk_split(+nn: Nat, +xs: List<&2, D.F64>) -> Normal:
+  Normal{List.take(&2, D.F64, xs, nn), List.drop(&2, D.F64, xs, nn)}
+
+def nk_cnt(+cols: List<&2, List<&2, D.F64>>, +acc: Nat) -> Nat:
   match cols:
     case Nil{}:
-      []
+      acc
     case Con{c, t}:
-      nk_dot_y(c, y, w, zero()) <> nk_b(t, y, w)
+      nk_cnt(t, 1n+acc)
 
-# Only after dimension and value checks. Bounded fits validate once,
-# not once per active set; solve_spd checks their generated A and b.
-def normal_kernel(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
-  +n = List.length(&2, List<&2, D.F64>, cols)
+# the sums of lists of one length
+def normal_kernel_even(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+  +n = nk_cnt(cols, 0n)
   +nn = Nat.mul(n, n)
-  +nu = U32.from_nat(n)
-  mat = nk_rows(cols, cols, 0, w, nu, Array.new(D.F64, arr_depth(nn), zero()))
-  Normal{dump_f(nn, mat), nk_b(cols, y, w)}
+  +all = Nat.add(nn, n)
+  mat = nk_rows(cols, cols, 0, y, w, U32.from_nat(n), U32.from_nat(nn), Array.new(D.F64, arr_depth(all), zero()))
+  _ = cols
+  _ = y
+  _ = w
+  nk_split(nn, dump_f(all, mat))
 
-# the entries as a tree of jobs run all at once (what normal_kernel was)
+# the entries as a tree of jobs run all at once (what normal_kernel was;
+# now only the sums of lists of several lengths, each to its shorter end)
 def normal_kernel_tree(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
   +n = List.length(&2, List<&2, D.F64>, cols)
   +nn = Nat.mul(n, n)
@@ -850,6 +957,36 @@ def normal_kernel_tree(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w
   av bv = eval_a(at, w) eval_b(bt, y, w)
   mat = fill_sym(av, nu, Array.new(D.F64, arr_depth(nn), zero()))
   Normal{dump_f(nn, mat), bv}
+
+def nk_len(+xs: List<&2, D.F64>, +acc: U32) -> U32:
+  match xs:
+    case Nil{}:
+      acc
+    case Con{x, t}:
+      nk_len(t, U32.add(acc, 1))
+
+# whether each column has n points
+def nk_lens(+cols: List<&2, List<&2, D.F64>>, +n: U32, +ok: Bool) -> Bool:
+  match cols:
+    case Nil{}:
+      ok
+    case Con{c, t}:
+      nk_lens(t, n, Bool.and(ok, U32.is_eq(nk_len(c, 0), n)))
+
+def nk_pick(even: Bool, +cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+  match even:
+    case True{}:
+      normal_kernel_even(cols, y, w)
+    case False{}:
+      normal_kernel_tree(cols, y, w)
+
+# Only after dimension and value checks. Bounded fits validate once,
+# not once per active set; solve_spd checks their generated A and b.
+# (The lengths are counted first, a walk of each list: lists of one
+# length, as every caller's are, are summed four sums a pass.)
+def normal_kernel(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+  +n = nk_len(y, 0)
+  nk_pick(Bool.and(U32.is_eq(nk_len(w, 0), n), nk_lens(cols, n, True{})), cols, y, w)
 
 def normal_result(ne: Normal) -> Result<&2, &2, Err, Normal>:
   match ne:
