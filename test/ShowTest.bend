@@ -58,6 +58,30 @@ def ten(+r1: U32, +r2: U32) -> D.F64:
   +base = Dec.read(Bool.pick(String, bit(r1, 0n), "9.99999950000000", "9.9999995") ++ U32.show(U32.mod(U32.shrn(r1, 2n), 10)) ++ "e" ++ pick(bit(r1, 1n), "-") ++ U32.show(k))
   Bool.pick(D.F64, bit(r1, 5n), Dec.read("1e" ++ pick(bit(r1, 1n), "-") ++ U32.show(k)), base)
 
+def pow10(k: Nat) -> D.F64:
+  match k:
+    case 0n:
+      D.one()
+    case 1n+p:
+      D.mul(pow10(p), D.of_nat(10n))
+
+# 10^k as a U32 (k to 9)
+def cut(k: Nat) -> U32:
+  match k:
+    case 0n:
+      1
+    case 1n+p:
+      U32.mul(10, cut(p))
+
+# a decimal of up to 15 digits (often fewer: the high part is cut to 0 to
+# 7 digits) over 10^k, k from 0 to 24, either sign: Show's short way (k
+# to 22, and the two past it that must go the exact way), and with all 15
+# digits the numbers just past what it takes (m 10^k from 2^50 on)
+def few(+r1: U32, +r2: U32) -> D.F64:
+  +a = U32.mod(U32.shrn(r1, 3n), cut(U32.to_nat(U32.mod(r1, 8))))
+  +m = D.add(D.mul(D.of_u32(a), D.of_nat(100000000n)), D.of_u32(U32.mod(r2, 100000000)))
+  neg(bit(r2, 31n), D.div(m, pow10(U32.to_nat(U32.mod(U32.shrn(r2, 8n), 25)))))
+
 def double(+k: U32, +r1: U32, +r2: U32) -> D.F64:
   match k:
     case 0:
@@ -66,8 +90,10 @@ def double(+k: U32, +r1: U32, +r2: U32) -> D.F64:
       tie(r1, r2)
     case 2:
       text(r1, r2)
-    case _:
+    case 3:
       ten(r1, r2)
+    case _:
+      few(r1, r2)
 
 def values() -> List<&2, String>:
   ["0", "-0", "1", "-1", "0.1", "-0.1", "0.5", "5", "10", "0.01", "0.09999999999999999", "9999999", "10000000", "12345678", "1e7", "1e8", "1e21", "1e22", "1e23", "9007199254740992", "9007199254740993", "18014398509481984", "1e300", "1e308", "1.7976931348623157e308", "2.2250738585072014e-308", "2.225073858507201e-308", "4.9406564584124654e-324", "1e-323", "1e-310", "0.30000000000000004", "1388.2130084863541", "0.15", "0.015", "1486.6", "1643", "13300", "1e-10", "1e-34", "123456789012345680000", "8.98846567431158e307", "1.1125369292536007e-308", "0.0001", "0.001", "inf", "-inf", "nan", "-nan", "2", "4", "1024", "0.25", "0.125", "1e15", "1e16", "1e17", "5e-324", "2.5", "100", "1000000", "1.5", "0.135", "0.000125", "9.999995", "9999999.5", "0.0999995", "99999.95", "1.000005", "1.000015", "123456.785", "0.099999", "-9999999.6", "0.005", "0.015", "0.0049999", "0.0995", "0.95", "0.05", "0.5", "1.5", "2.5", "0.45", "9.95e-7", "5e-7", "1.25e6", "1.35e6", "-0.001", "-0.0001", "999.995", "0.0009995"]
@@ -153,7 +179,7 @@ def run(n: Nat, +s: U32, +fails: Nat) -> IO(Nat):
       +s2 = next(s1)
       +s3 = next(s2)
       do IO<Nat>:
-        r : Nat <- both(double(U32.mod(s1, 4), s2, s3), fails)
+        r : Nat <- both(double(U32.mod(s1, 5), s2, s3), fails)
         run(p, s3, r)
 
 def nat(s: String) -> Nat:

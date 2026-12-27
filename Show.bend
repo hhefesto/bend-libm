@@ -1,5 +1,6 @@
 import Base
 import ../bend-collections/src/math/f64.bend as D
+import ../bend-collections/src/math/num.bend as N
 import ../bend-json/Double.bend as DB
 import ./Fmt.bend as Fmt
 
@@ -34,6 +35,24 @@ import ./Fmt.bend as Fmt
 # (GHC's floatToDigits takes them at the least exponent, where both
 # neighbours are 2^-1074 away), with an estimate of the exponent from the
 # significand's own length.
+#
+# The short way: a normal number that is a decimal of few digits, m 10^-k
+# with m below 2^50 and k at most 22 (a datum typed with up to 15 digits:
+# most of what a project's file and its answers hold), has its digits
+# from three operations on doubles a k instead of the big naturals (which
+# take a hundred microseconds a number). For k = 0, 1, ...: t = x 10^k
+# (10^k is a double exactly up to 10^22), m = t rounded to a whole
+# number, and m / 10^k = x, one correctly rounded division of two
+# doubles, says that the text m 10^-k reads back as x. The first k that
+# passes gives the shortest digits and the only ones of their length:
+# x's rounding interval is at most x 2^-52 wide, less than a quarter of
+# 10^-k while x 10^k is below 2^50, so at most one decimal of k places
+# lies in it, never on its edge (a midpoint has 54 bits and m below 2^50
+# cannot make one), and the product's own rounding (below an eighth)
+# cannot hide it from the rounding to a whole number. So every k below
+# the first that passes has no such text, and the digits are Burger and
+# Dybvig's. A number the loop does not settle (t reaches 2^50, or k
+# passes 22) goes the exact way, as before.
 
 type Digits is Data:
   Digits{ds: List<&2, Nat>, k: Nat}
@@ -59,10 +78,112 @@ def of_dg(g: DB.db.Dg) -> Digits:
     case DB.db.Dg{ds, k}:
       Digits{ds, k}
 
-def digits(+x: D.F64) -> Digits:
+# the digits on the big naturals (every finite number but zero)
+def digits.exact(+x: D.F64) -> Digits:
   +m = Fmt.mant(x)
   +e = db_e(x)
   of_dg(DB.db.if(DB.db.Dg, Nat.is_ge(1n, D.exp_field(x)), u => low(m, e), u => DB.db.digits(m, e)))
+
+# ---- the short way ----
+
+# 2^50
+def two50() -> D.F64:
+  D.of_bits(1125122048, 0)
+
+# 10
+def ten() -> D.F64:
+  D.of_bits(1076101120, 0)
+
+# 10^8
+def e8() -> D.F64:
+  D.of_bits(1100470148, 0)
+
+def u32_of(r: Result<&2, &2, N.NumError, U32>) -> U32:
+  match r:
+    case Done{u}:
+      u
+    case Fail{_}:
+      0
+
+# n's decimal digits before acc, the first digit first (stop: n is used up)
+def dig.go(f: Nat, stop: Bool, +n: U32, acc: List<&2, Nat>) -> List<&2, Nat>:
+  match f stop:
+    case 0n _:
+      acc
+    case 1n+g True{}:
+      acc
+    case 1n+g False{}:
+      +q = U32.div(n, 10)
+      dig.go(g, U32.is_eq(q, 0), q, U32.to_nat(U32.mod(n, 10)) <> acc)
+
+# n's last f decimal digits before acc (zeros in front of a short n)
+def dig.pad(f: Nat, +n: U32, acc: List<&2, Nat>) -> List<&2, Nat>:
+  match f:
+    case 0n:
+      acc
+    case 1n+g:
+      dig.pad(g, U32.div(n, 10), U32.to_nat(U32.mod(n, 10)) <> acc)
+
+# the digits of a 10^8 + b (b below 10^8)
+def short.ds(none: Bool, +a: U32, +b: U32) -> List<&2, Nat>:
+  match none:
+    case True{}:
+      dig.go(10n, False{}, b, [])
+    case False{}:
+      dig.go(10n, False{}, a, dig.pad(8n, b, []))
+
+# m 10^-k (m a whole number from 1 to 2^50) as 0.d1 d2 ... 10^(K - 1000):
+# m's digits, less the zeros at their end; m = a 10^8 + b, the quotient
+# and the remainder exact (a 10^8 is below 2^53, and m / 10^8 is a
+# hundred-millionth or more from a whole number when it is not one, its
+# rounding 2^-53 of it)
+def short.of(+m: D.F64, +k: Nat) -> Digits:
+  +a = D.trunc(D.div(m, e8()))
+  +au = u32_of(D.to_u32(a))
+  +ds = short.ds(U32.is_eq(au, 0), au, u32_of(D.to_u32(D.sub(m, D.mul(a, e8())))))
+  Digits{DB.db.n.norm(ds), Nat.sub(Nat.add(1000n, List.length(&2, Nat, ds)), k)}
+
+# m 10^-k reads back as x (p = 10^k)
+def short.hit(+x: D.F64, +p: D.F64, +m: D.F64) -> Bool:
+  Bool.and(D.lt(D.zero(False{}), m), D.eq(D.div(m, p), x))
+
+# k's trial is in: small (x 10^k below 2^50), hit and m; f more k's to go
+def short.go(f: Nat, small: Bool, hit: Bool, +x: D.F64, +p: D.F64, +k: Nat, +m: D.F64) -> Maybe<&2, Digits>:
+  match f small hit:
+    case _ False{} _:
+      None{}
+    case _ True{} True{}:
+      Some{short.of(m, k)}
+    case 0n True{} False{}:
+      None{}
+    case 1n+g True{} False{}:
+      +p2 = D.mul(p, ten())
+      +t = D.mul(x, p2)
+      +m2 = D.round(t)
+      short.go(g, D.lt(t, two50()), short.hit(x, p2, m2), x, p2, Nat.add(k, 1n), m2)
+
+# x positive and normal: its digits when it is m 10^-k, m below 2^50, k
+# from 0 to 22
+def short(+x: D.F64) -> Maybe<&2, Digits>:
+  +m = D.round(x)
+  short.go(22n, D.lt(x, two50()), short.hit(x, D.one(), m), x, D.one(), 0n, m)
+
+def digits.pick(s: Maybe<&2, Digits>, +x: D.F64) -> Digits:
+  match s:
+    case Some{d}:
+      d
+    case None{}:
+      digits.exact(x)
+
+def digits.try(normal: Bool, +x: D.F64) -> Digits:
+  match normal:
+    case True{}:
+      digits.pick(short(D.abs(x)), x)
+    case False{}:
+      digits.exact(x)
+
+def digits(+x: D.F64) -> Digits:
+  digits.try(D.is_normal(x), x)
 
 # ---- the texts ----
 

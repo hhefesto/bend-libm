@@ -188,6 +188,27 @@ the same draws and 72 edge and tie cases, 0 differences; `ffloat` at 0,
 1, 2 and 6 and `efloat` at 0, 1 and 5 decimals on the same draws and 90
 fixed cases, 0 differences, two planted mutants caught).
 
+`Show.digits` takes a short way for a normal number that is a decimal
+of few digits, m 10^-k with m below 2^50 and k from 0 to 22 (a datum
+typed with up to 15 digits): for k = 0, 1, ... the product x 10^k,
+rounded to a whole number m, and the quotient m / 10^k compared with x,
+three operations on doubles instead of Burger and Dybvig's big naturals
+(`Show.digits.exact`, which every other number still takes). The first k
+that passes gives the same digits: below 2^50 at most one decimal of k
+places lies in x's rounding interval, and never on its edge. One
+thread, vanilla Bend (soft doubles): 46 microseconds a number the exact
+way, 6 the short way. AASpectra opening a project and writing its
+answer of 23,000 numbers, nearly all of them short (its natives build):
+3.46 s before, 0.61 s now, the same bytes. Checked: the oracle
+above on eight seeds of 10,000 draws with a fifth kind (up to 15 digits
+over 10^k, k to 24), 0 differences; `test/ShowShort.bend`, the short
+way against the exact way on 320,000 drawn doubles, 0 differences (it
+also fails when the short way settles too few to be a test); nine
+planted mistakes: eight caught (the limit at 2^53 instead of 2^50 only
+by the oracle: 8 differences in 10,000), one that changes nothing (the
+first k skipped: a whole number then passes at k = 1 with the same
+digits).
+
 `Sse.bend` is binary64 arithmetic as x86-64's SSE2 instructions do it,
 NaNs included: F64 answers its canonical NaN, x86 keeps a NaN operand's
 bits (the destination's when both are NaN) and makes inf - inf and its

@@ -171,6 +171,24 @@
           [ $fail = 0 ] || { grep -h MISMATCH s*.log | head -20; exit 1; }
         '';
 
+        # Show.digits' short way (a decimal of few digits: a product, a
+        # rounding and a quotient of doubles) against its exact way (the
+        # big naturals) on drawn doubles, four seeds side by side; it
+        # fails too when the short way settled too few to be a test
+        show-short = inSource "show-short" [ pkgs.clang ] ''
+          (cd test && bend ShowShort.bend -o ../s)
+          pids=""
+          for s in 1 2 3 4; do
+            ./s 40000 $((s * 104729)) > s$s.log 2>&1 &
+            pids="$pids $!"
+          done
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          cat s1.log
+          tail -qn1 s*.log
+          [ $fail = 0 ] || { grep -h MISMATCH s*.log | head -20; exit 1; }
+        '';
+
         # Dec.strtod and Dec.atoi against the machine's strtod and atoi on
         # texts' prefixes: the bits, the codes taken and the int
         prefix = inSource "prefix" [ pkgs.clang ] ''
