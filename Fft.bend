@@ -14,7 +14,8 @@ import ./Sin.bend as S
 # imaginary doubles, each as its low and high words): the input goes in at
 # its bit-reversed places, then each stage (half size m = 1, 2, ... N/2)
 # is one loop over its N/2 butterflies, root by root (the root moved on
-# by the recurrence, in the loop's own words) and block by block. A plan
+# by the recurrence, in the loop's own words) and block by block; past
+# 2048 cells, chunk by chunk first (CHUNK, below). A plan
 # is the stages' increments, so making one costs two sines a stage. Every
 # number is the one the list and tree transform this replaces computed (the
 # same operations on the same operands); nothing is shared, counted or
@@ -229,26 +230,69 @@ def blocks.over(left: Nat, +s: U32, +m: U32, +n2: Nat, +ir: D.F64, +ii: D.F64, c
     case _ c:
       c
 
-# the stage of half size m on the cells (few: its blocks are under WIDE)
-def stage(few: Bool, +m: U32, +sz: U32, +ir: D.F64, +ii: D.F64, c: Cells) -> Cells:
+# the stage of half size m on the sz cells from s (few: its blocks are
+# under WIDE)
+def stage(few: Bool, +s: U32, +m: U32, +sz: U32, +ir: D.F64, +ii: D.F64, c: Cells) -> Cells:
   match few:
     case True{}:
-      blocks.over(U32.to_nat(U32.div(sz, U32.add(m, m))), 0, m, U32.to_nat(U32.add(m, m)), ir, ii, c)
+      blocks.over(U32.to_nat(U32.div(sz, U32.add(m, m))), s, m, U32.to_nat(U32.add(m, m)), ir, ii, c)
     case False{}:
-      roots.over(U32.to_nat(m), 0, m, U32.to_nat(U32.div(sz, m)), ir, ii, D.one(), D.zero(False{}), c)
+      roots.over(U32.to_nat(m), s, m, U32.to_nat(U32.div(sz, m)), ir, ii, D.one(), D.zero(False{}), c)
 
-# the stages from the innermost (m = 1) out; m: this plan's half size
-def stages(+p: Plan, +m: U32, +sz: U32, c: Cells) -> Cells:
+# the stages from the innermost (m = 1) out, on the sz cells from s; m:
+# this plan's half size
+def stages(+p: Plan, +s: U32, +m: U32, +sz: U32, c: Cells) -> Cells:
   match p:
     case Scalar{}:
       c
     case Radix{+ir, +ii, +q}:
-      stage(U32.is_lt(U32.div(sz, U32.add(m, m)), WIDE()), m, sz, ir, ii, stages(q, U32.shr(m), sz, c))
+      stage(U32.is_lt(U32.div(sz, U32.add(m, m)), WIDE()), s, m, sz, ir, ii, stages(q, s, U32.shr(m), sz, c))
+
+# A transform wider than a chunk goes chunk by chunk first: a chunk's cells
+# (2048 of them, 32 KB of words) stay in the near caches through all the stages that fit
+# in it, where a stage across the whole transform touches cells a power of
+# two apart, which fall in the same few cache lines' places and push each
+# other out. The stages wider than a chunk then go along their blocks, each
+# a pass over the cells in order. The butterflies and their roots are the
+# same ones: only the order among butterflies that share no cell changes.
+
+def CHUNK() -> U32:
+  2048
+
+def CHUNK.depth() -> Nat:
+  11n
+
+# chunk after chunk (left: how many, s: the next one's first cell): the
+# plan q's stages, a chunk's own, on each
+def chunks.over(left: Nat, +s: U32, +q: Plan, c: Cells) -> Cells:
+  match left:
+    case 0n:
+      c
+    case 1n+p:
+      chunks.over(p, U32.add(s, CHUNK()), q, stages(q, s, U32.shr(CHUNK()), CHUNK(), c))
+
+# n: the plan's stages wider than a chunk, the outermost first; under
+# them, the chunks
+def wide(n: Nat, +p: Plan, +m: U32, +sz: U32, c: Cells) -> Cells:
+  match n p:
+    case 0n q:
+      chunks.over(U32.to_nat(U32.div(sz, CHUNK())), 0, q, c)
+    case 1n+k Radix{+ir, +ii, +q}:
+      blocks.over(U32.to_nat(U32.div(sz, U32.add(m, m))), 0, m, U32.to_nat(U32.add(m, m)), ir, ii, wide(k, q, U32.shr(m), sz, c))
+    case 1n+k Scalar{}:
+      c
+
+def scheduled(small: Bool, +p: Plan, c: Cells) -> Cells:
+  match small:
+    case True{}:
+      stages(p, 0, U32.shr(size(p)), size(p), c)
+    case False{}:
+      wide(Nat.sub(depth(p), CHUNK.depth()), p, U32.shr(size(p)), size(p), c)
 
 def staged(+p: Plan, c: Cells) -> Cells:
   match c:
     case Cells{True{}, a, b, cc, e}:
-      stages(p, U32.shr(size(p)), size(p), Cells{True{}, a, b, cc, e})
+      scheduled(U32.is_le(size(p), CHUNK()), p, Cells{True{}, a, b, cc, e})
     case Cells{False{}, a, b, cc, e}:
       Cells{False{}, a, b, cc, e}
 

@@ -52,8 +52,19 @@ input goes in at its bit-reversed places, and each stage is a loop over
 its butterflies, the roots moved on by the recurrence as it goes (their
 order of rounding is the tree transform's this replaced: `test/FftSame.bend`
 holds every answer to that one's bits, `test/FftOld.bend`, at depths 0 to
-11). A 4096-term convolution with bendbis's machine doubles: 9.2 ms as
-lists and trees, 1.0 ms in place (`test/FftBench.bend`). Only `convolve`'s
+14). A 4096-term convolution with bendbis's machine doubles: 9.2 ms as
+lists and trees, 1.0 ms in place (`test/FftBench.bend`). A transform of
+more than 2048 cells goes chunk by chunk (2048 cells: all the stages that
+fit in a chunk on one, then on the next), and its wider stages block by
+block: a stage across the whole transform touches cells a power of two
+apart, which share a few places of the near cache and push each other
+out. The same butterflies with the same roots, in another order.
+`test/FftLoop.bend` (transforms in place on the same cells, bendbis's
+machine doubles, one thread), nanoseconds a butterfly before and now:
+12 to 13 either way up to 4096 cells, 20 and 13 at 8192, 27 and 13 at
+16,384, 38 and 14 at 65,536. Nine planted mistakes in the chunks' order (a chunk
+not moved on, a stage's half not halved, the last chunk left, ...) each
+fail `test/FftSame.bend`. Only `convolve`'s
 two forward transforms run in parallel: a transform's butterflies write
 one array, stage after stage. `run` still answers the spectrum as a tree
 (`Bins`) for `product` and `flatten`.

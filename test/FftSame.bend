@@ -5,7 +5,8 @@ import ../../bend-collections/src/math/f64.bend as D
 
 # Fft.bend against the list and tree transform it replaced (FftOld.bend),
 # bit for bit: apply both ways, run then flatten, convolve, at depths 0 to
-# 11 on drawn doubles (signs, 64 binades), and the wrong lengths.
+# 14 on drawn doubles (signs, 64 binades), and the wrong lengths (from depth
+# 12 a transform goes chunk by chunk: three stages over eight chunks at 14).
 
 def next(+s: U32) -> U32:
   U32.add(U32.mul(s, 1664525), 1013904223)
@@ -89,4 +90,4 @@ def depths(d: Nat, +s: U32) -> Bool:
       Bool.and(Bool.and(at(1n+p, n, s), at(1n+p, n, U32.add(s, 99))), Bool.and(Bool.and(wrong(1n+p, Nat.sub(n, 1n)), wrong(1n+p, Nat.add(n, 1n))), Bool.and(wrong(1n+p, 0n), depths(p, next(s)))))
 
 def main() -> IO(Unit):
-  Bool.pick(IO(Unit), depths(11n, 2026), IO.print("Fft: the old transform's bits at depths 0 to 11 (apply, run, convolve, product), wrong lengths refused"), IO.die(Unit, 1, "Fft differs from FftOld"))
+  Bool.pick(IO(Unit), depths(14n, 2026), IO.print("Fft: the old transform's bits at depths 0 to 14 (apply, run, convolve, product), wrong lengths refused"), IO.die(Unit, 1, "Fft differs from FftOld"))
