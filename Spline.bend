@@ -20,6 +20,16 @@ def zero() -> D.F64:
 def half() -> D.F64:
   D.of_bits(1071644672, 0)
 
+# 2, 3 and 6 (D.of_nat's bits, read once here)
+def two() -> D.F64:
+  D.of_bits(1073741824, 0)
+
+def three() -> D.F64:
+  D.of_bits(1074266112, 0)
+
+def six() -> D.F64:
+  D.of_bits(1075314688, 0)
+
 def x(p: Sample) -> D.F64:
   Sample{u, v} = p
   u
@@ -60,16 +70,16 @@ def first(+p: Sample, +q: Sample, e: End) -> Row:
     case Natural{}:
       Row{p, zero(), zero()}
     case Slope{m}:
-      k = D.div(D.of_nat(3n), diff(p, q))
+      k = D.div(three(), diff(p, q))
       Row{p, D.neg(half()), D.mul(k, D.sub(secant(p, q), m))}
 
 def advance(row: Row, +q: Sample, +r: Sample) -> Row:
   Row{+p, a, b} = row
   +span = diff(p, r)
   +t = D.div(diff(p, q), span)
-  +pivot = D.add(D.mul(t, a), D.of_nat(2n))
+  +pivot = D.add(D.mul(t, a), two())
   change = D.sub(secant(q, r), secant(p, q))
-  rhs = D.div(D.mul(D.of_nat(6n), change), span)
+  rhs = D.div(D.mul(six(), change), span)
   Row{q, D.div(D.sub(t, D.one()), pivot), D.div(D.sub(rhs, D.mul(t, b)), pivot)}
 
 def close(a: D.F64, b: D.F64, +k: D.F64, rhs: D.F64) -> D.F64:
@@ -81,7 +91,7 @@ def last(row: Row, +q: Sample, e: End) -> D.F64:
     case Natural{}:
       close(a, b, zero(), zero())
     case Slope{m}:
-      k = D.div(D.of_nat(3n), diff(p, q))
+      k = D.div(three(), diff(p, q))
       close(a, b, half(), D.mul(k, D.sub(m, secant(p, q))))
 
 type Tree is Data:
@@ -162,7 +172,7 @@ def cubic(p: Sample, q: Sample, c: D.F64, d: D.F64, +u: D.F64) -> D.F64:
   +b = D.div(D.sub(u, v), h)
   linear = D.add(D.mul(a, y), D.mul(b, z))
   bend = D.add(D.mul(weight(a), c), D.mul(weight(b), d))
-  D.add(linear, D.div(D.mul(bend, D.mul(h, h)), D.of_nat(6n)))
+  D.add(linear, D.div(D.mul(bend, D.mul(h, h)), six()))
 
 def seek(h: Nat, t: Tree, +u: D.F64) -> D.F64:
   match h t:

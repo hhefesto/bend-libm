@@ -67,6 +67,8 @@
           grep -Fxq 'ALL PROOFS CHECK' kernel.log
           bend FftTest.bend -o fft-test
           ./fft-test
+          bend FftSame.bend -o fft-same
+          ./fft-same
         '';
 
         # Independent definitions: let Nix schedule one check per module.

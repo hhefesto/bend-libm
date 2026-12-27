@@ -40,15 +40,23 @@ line-shape test: GCC 15.2, -O0, `-ffp-contract=off`).
 ## Binary64 transforms
 
 `Fft.bend` adds a pure radix-2 complex transform on top of F64 and Sin,
-not a glibc function. A plan stores a tree of roots per stage. Pass the
+not a glibc function. A plan stores each stage's increment (two sines a
+stage). Pass the
 rounded full turn in radians, positive for the positive exponential,
 negative for the negative exponential. `Fft.apply(plan, xs)` returns
 `None` unless length equals 2^depth. Neither direction divides by N.
 `Fft.convolve(forward, backward, xs, ys)` therefore returns N times the
-circular convolution. Bound depth before constructing a plan: the plan
-alone has N−1 complex roots. Even and odd subtransforms, butterflies and
-spectral products fork in halves. The successive roots of a given stage
-are necessarily sequential for this rounding order.
+circular convolution. The transform runs in place on four `Array<U32>`
+(the cells' real and imaginary doubles as their low and high words): the
+input goes in at its bit-reversed places, and each stage is a loop over
+its butterflies, the roots moved on by the recurrence as it goes (their
+order of rounding is the tree transform's this replaced: `test/FftSame.bend`
+holds every answer to that one's bits, `test/FftOld.bend`, at depths 0 to
+11). A 4096-term convolution with bendbis's machine doubles: 9.2 ms as
+lists and trees, 1.0 ms in place (`test/FftBench.bend`). Only `convolve`'s
+two forward transforms run in parallel: a transform's butterflies write
+one array, stage after stage. `run` still answers the spectrum as a tree
+(`Bins`) for `product` and `flatten`.
 
 The fft check runs the kernel on the module and executes tests for both
 signs, scalar and wrong lengths, and circular convolution with a delayed
@@ -411,9 +419,11 @@ and 14 edges (zeros, subnormals, the largest finite, infinities, NaNs),
   `solve_spd` where both answer, the state of two stopped matrices (one
   after a row swap) and each stop; three planted mistakes caught.
 * `normal_equations(cols, y, w)` builds `(Xᵀ W X, Xᵀ W y)` accumulating
-  each entry in exact point order `i = 0..m-1` while evaluating all
-  independent lower-triangle and right-hand-side entries in parallel
-  balanced binary trees. Returns a `Result`: mismatched lengths are
+  each entry in exact point order `i = 0..m-1`, entry after entry on lent
+  columns (`normal_kernel`; `normal_kernel_tree` evaluates the independent
+  lower-triangle and right-hand-side entries in parallel balanced binary
+  trees, the same numbers, slower at a fit's sizes because each job owns
+  and counts its columns). Returns a `Result`: mismatched lengths are
   errors, not truncated dot products. The packed matrix limit for all
   three entry points above and the bounded fit below is 4096 columns
   (2²⁴ entries); this is not a limit on the number of sample points.

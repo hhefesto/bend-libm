@@ -8,8 +8,9 @@ import ../bend-collections/src/math/f64.bend as D
 #   solve_spd(n, a, b)             same pivot order with signed pivot >= 1e-34
 #                                  (Numerical Recipes gaussj / normal equations)
 #   normal_equations(cols, y, w)   weighted normal equations (X^T W X, X^T W y),
-#                                  accumulated in point order i = 0..m-1 with
-#                                  independent entries evaluated in parallel halves
+#                                  accumulated in point order i = 0..m-1, entry
+#                                  after entry on lent columns (normal_kernel_tree:
+#                                  the entries as jobs in parallel halves)
 #   bounded_linear(cols, y, w, ps) active-set bounded weighted linear least squares
 #                                  (Fixed, Free, Limited bounds)
 #
@@ -658,8 +659,14 @@ def gaussj(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Resul
 #   wt = col_j[i] * w[i]
 #   A[j, k] += wt * col_k[i]
 #   b[j]    += y[i] * wt
-# Every entry is independent, so they are packed into balanced binary
-# trees and evaluated in parallel across all cores.
+# Every entry is independent, so normal_kernel_tree packs them into
+# balanced binary trees and evaluates them in parallel across all cores.
+# normal_kernel, what normal_equations and bounded_linear use, runs them
+# one after another instead: a job owns its two columns, so every node of
+# a column is counted and released once a job, which at a fit's sizes (tens
+# of columns, hundreds of points) costs more than the cores give back (an
+# AAS fit of 14 spectra: 8.5 s with the tree, 7.1 s in a row, one thread;
+# with four threads the tree was slower still).
 
 def dot_a(cj: List<&2, D.F64>, ck: List<&2, D.F64>, w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
   match cj ck w:
@@ -782,9 +789,59 @@ def fill_sym(vs: List<&2, AVal>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
       a2 = Array.set(D.F64, a1, U32.add(U32.mul(k, nu), j), v)
       fill_sym(t, nu, a2)
 
+# The same sums, one after another, the columns only read (never owned:
+# a column that a job held was counted node by node as its sum took it).
+# nk_dot_a and nk_dot_y are dot_a and dot_y on lent lists.
+def nk_dot_a(+cj: List<&2, D.F64>, +ck: List<&2, D.F64>, +w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
+  match cj ck w:
+    case Con{xj, tj} Con{xk, tk} Con{wi, tw}:
+      nk_dot_a(tj, tk, tw, D.add(acc, D.mul(D.mul(xj, wi), xk)))
+    case _ _ _:
+      acc
+
+def nk_dot_y(+cj: List<&2, D.F64>, +y: List<&2, D.F64>, +w: List<&2, D.F64>, +acc: D.F64) -> D.F64:
+  match cj y w:
+    case Con{xj, tj} Con{yi, ty} Con{wi, tw}:
+      nk_dot_y(tj, ty, tw, D.add(acc, D.mul(yi, D.mul(xj, wi))))
+    case _ _ _:
+      acc
+
+# row j's entries A[j, k], k = 0..j (left counts them), and their mirrors
+def nk_row(+ks: List<&2, List<&2, D.F64>>, left: Nat, +j: U32, +k: U32, +cj: List<&2, D.F64>, +w: List<&2, D.F64>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match ks left:
+    case Con{ck, t} 1n+p:
+      +v = nk_dot_a(cj, ck, w, zero())
+      a1 = Array.set(D.F64, a, U32.add(U32.mul(j, nu), k), v)
+      a2 = Array.set(D.F64, a1, U32.add(U32.mul(k, nu), j), v)
+      nk_row(t, p, j, U32.add(k, 1), cj, w, nu, a2)
+    case _ _:
+      a
+
+def nk_rows(+js: List<&2, List<&2, D.F64>>, +all: List<&2, List<&2, D.F64>>, +j: U32, +w: List<&2, D.F64>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
+  match js:
+    case Nil{}:
+      a
+    case Con{cj, t}:
+      nk_rows(t, all, U32.add(j, 1), w, nu, nk_row(all, Nat.add(U32.to_nat(j), 1n), j, 0, cj, w, nu, a))
+
+def nk_b(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> List<&2, D.F64>:
+  match cols:
+    case Nil{}:
+      []
+    case Con{c, t}:
+      nk_dot_y(c, y, w, zero()) <> nk_b(t, y, w)
+
 # Only after dimension and value checks. Bounded fits validate once,
 # not once per active set; solve_spd checks their generated A and b.
 def normal_kernel(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
+  +n = List.length(&2, List<&2, D.F64>, cols)
+  +nn = Nat.mul(n, n)
+  +nu = U32.from_nat(n)
+  mat = nk_rows(cols, cols, 0, w, nu, Array.new(D.F64, arr_depth(nn), zero()))
+  Normal{dump_f(nn, mat), nk_b(cols, y, w)}
+
+# the entries as a tree of jobs run all at once (what normal_kernel was)
+def normal_kernel_tree(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Normal:
   +n = List.length(&2, List<&2, D.F64>, cols)
   +nn = Nat.mul(n, n)
   +nu = U32.from_nat(n)
