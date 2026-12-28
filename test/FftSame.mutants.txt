@@ -1,0 +1,22 @@
+01	s|+nr = D.add(D.sub(D.mul(wr, ir), D.mul(wi, ii)), wr)|+nr = D.sub(D.add(D.mul(wr, ir), wr), D.mul(wi, ii))|
+02	s|+ni = D.add(D.add(D.mul(wr, ii), D.mul(wi, ir)), wi)|+ni = D.add(D.mul(wr, ii), D.add(D.mul(wi, ir), wi))|
+03	s|roots.go(U32.to_nat(m), m, ir, ii, D.one(), D.zero(False{}), ws)|roots.go(U32.to_nat(m), m, ir, ii, D.one(), D.zero(True{}), ws)|
+04	s|quad.x(Array.get(Z, ws, U32.add(j, U32.add(m, m))), c, b0r|quad.x(Array.get(Z, ws, U32.add(j, m)), c, b0r|
+05	s|Z{D.sub(b1r, gr), D.sub(b1i, gi)})}|Z{D.sub(b1r, gr), D.sub(b1i, fi)})}|
+06	s|D.add(cr, qr), D.add(ci, qi), D.sub(cr, qr), D.sub(ci, qi), j, i, m, lap)|D.add(cr, qr), D.add(ci, qi), D.sub(cr, qr), D.sub(qi, ci), j, i, m, lap)|
+07	s|+i = U32.sub(U32.shl(U32.shl(t)), U32.add(k, U32.add(k, k)))|+i = U32.sub(U32.shl(U32.shl(t)), U32.add(k, k))|
+08	s|pairs(p, U32.shl(U32.shl(m)), sz, quad(|pairs(p, U32.shl(m), sz, quad(|
+09	s|U32.add(1, o), sz, first(U32.is_eq(o, 1), sz, st))|1, sz, first(U32.is_eq(o, 1), sz, st))|
+10	s|  U32.and(U32.from_nat(d), 1)|  U32.and(U32.from_nat(d), 0)|
+11	s|+zr = D.sub(D.mul(xr, yr), D.mul(xi, yi))|+zr = D.sub(D.mul(xr, yr), D.mul(yi, yi))|
+12	s|swap.b(Array.get(Z, zs, j), a, U32.add(i, lap), U32.add(j, lap))|swap.b(Array.get(Z, zs, j), a, U32.add(i, lap), U32.add(i, lap))|
+13	s|fill(t, p, U32.add(i, 1), Array.set(Z, zs, i, z))|fill(t, p, U32.add(i, 1), Array.set(Z, zs, U32.add(i, 1), z))|
+14	s|turned(U32.is_eq(n, size(p)), p, zs)|turned(U32.is_le(n, size(p)), p, zs)|
+15	s|      Cells{False{}, a}|      Cells{True{}, a}|
+16	s|quad(U32.to_nat(U32.shr(U32.shr(sz))), 0, m, sz, st))|quad(U32.to_nat(U32.shr(sz)), 0, m, sz, st))|
+17	s|quad.e(ws, Array.get(Z, c, U32.add(i, U32.add(m, U32.add(m, m)))), ur, ui|quad.e(ws, Array.get(Z, c, U32.add(i, U32.add(m, m))), ur, ui|
+18	s|turned(U32.is_eq(n, size(p)), p, zs)|turned(U32.is_le(size(p), n), p, zs)|
+19	s|one(p, U32.add(t, 1), lap, wr, wi, one.a(Array.get(Z, c, U32.add(t, t)), wr, wi, U32.add(t, t), lap))|one(p, U32.add(t, 1), lap, wr, wi, one.a(Array.get(Z, c, U32.add(t, t)), wi, wr, U32.add(t, t), lap))|
+20	s|times(p, j, rev.after(d, r, top), d, top, Array.get(Z, a, j), Array.get(Z, b, j), Array.set(Z, o, r, Z{zr, zi}))|times(p, j, rev.after(d, r, top), d, top, Array.get(Z, a, j), Array.get(Z, b, j), Array.set(Z, o, j, Z{zr, zi}))|
+21	s|permute(U32.to_nat(size(p)), 0, 0, depth(p), U32.shr(size(p)), size(p), zs)|permute(U32.to_nat(size(p)), 0, 0, depth(p), size(p), size(p), zs)|
+22	s|  +tr = D.sub(D.mul(wr, br), D.mul(wi, bi))|  +tr = D.mul(wr, br)|

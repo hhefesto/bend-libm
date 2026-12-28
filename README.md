@@ -46,28 +46,58 @@ rounded full turn in radians, positive for the positive exponential,
 negative for the negative exponential. `Fft.apply(plan, xs)` returns
 `None` unless length equals 2^depth. Neither direction divides by N.
 `Fft.convolve(forward, backward, xs, ys)` therefore returns N times the
-circular convolution. The transform runs in place on four `Array<U32>`
-(the cells' real and imaginary doubles as their low and high words): the
-input goes in at its bit-reversed places, and each stage is a loop over
-its butterflies, the roots moved on by the recurrence as it goes (their
-order of rounding is the tree transform's this replaced: `test/FftSame.bend`
-holds every answer to that one's bits, `test/FftOld.bend`, at depths 0 to
-14). A 4096-term convolution with bendbis's machine doubles: 9.2 ms as
-lists and trees, 1.0 ms in place (`test/FftBench.bend`). A transform of
-more than 2048 cells goes chunk by chunk (2048 cells: all the stages that
-fit in a chunk on one, then on the next), and its wider stages block by
-block: a stage across the whole transform touches cells a power of two
-apart, which share a few places of the near cache and push each other
-out. The same butterflies with the same roots, in another order.
-`test/FftLoop.bend` (transforms in place on the same cells, bendbis's
-machine doubles, one thread), nanoseconds a butterfly before and now:
-12 to 13 either way up to 4096 cells, 20 and 13 at 8192, 27 and 13 at
-16,384, 38 and 14 at 65,536. Nine planted mistakes in the chunks' order (a chunk
-not moved on, a stage's half not halved, the last chunk left, ...) each
-fail `test/FftSame.bend`. Only `convolve`'s
-two forward transforms run in parallel: a transform's butterflies write
-one array, stage after stage. `run` still answers the spectrum as a tree
-(`Bins`) for `product` and `flatten`.
+circular convolution.
+
+The transform runs in place on one `Array<Z>`, a cell's real and
+imaginary doubles side by side (four words): the input goes in at its
+bit-reversed places, every stage's roots are made once a transform into a
+second array by the recurrence (their order of rounding is the tree
+transform's this replaced), and the stages go two at a time: a pass reads
+and writes each cell once for two stages, four cells and four butterflies
+a group (the stage of half size 1 goes alone first when the depth is
+odd). The butterflies are the old ones, each with its own operands in its
+own order; only the order among butterflies that share no cell changed.
+`test/FftSame.bend` holds every answer to the tree transform's bits
+(`test/FftOld.bend`) at depths 0 to 14, on drawn doubles and on doubles
+half of which are zeros of either sign. Twenty-two planted mistakes, a
+line each (a root's rounding reassociated, a first root of (1, -0), a
+group's wrong root or cell, a pass too few or too many, a wrong size let
+through, ...), each fail it (`test/fft-mutants.sh` plants the lines of
+`test/FftSame.mutants.txt`, side by side); the (1, -0) one did only once
+the zeros were among the draws.
+
+A caller that makes its terms one by one need not make lists:
+`Fft.blank(d)` is 2^d cells of zeros to write the terms in (term i at
+cell i), `Fft.apply.cells(plan, zs)` and `Fft.convolve.cells(forward,
+backward, xs, ys)` take such arrays and answer `Cells{ok, zs}`, the
+answer's term k at cell k (ok false when an array is not of the plan's
+2^d cells), `Fft.apply.product(plan, x, y)` is the transform of the
+products of two answers' terms, `Fft.filled(plan, list)` puts a kept
+list in cells and `Fft.bins(plan, cells)` makes an answer the tree `run`
+gives, for a reader that shares it. Their numbers are `apply`'s and
+`convolve`'s on the lists of the same terms (the same file checks it).
+`run` still answers the spectrum as a tree (`Bins`) for `product` and
+`flatten`.
+
+Measured with bendbis's machine doubles and clang -O3 on one thread.
+`test/FftLoop.bend` (transforms in place on the same cells), nanoseconds
+a butterfly, on four arrays of words as before (16d230e) and now: 8.7
+and 6.7 at 1024 cells, 9.1 and 6.5 at 4096, 9.4 and 6.5 at 8192, 9.6 and
+6.4 at 16,384, 10.1 and 6.3 at 65,536 (158 and 85 instructions a
+butterfly at 4096). A 4096-term convolution of lists
+(`test/FftBench.bend`, 0.33 ms of it drawing the terms): 8.9 ms as lists
+and trees, 1.05 ms on four arrays of words, 0.81 ms now. About half of a
+butterfly's 27 cycles is the NaN check bendbis's native double
+operations make after each operation: the emitted C without those lines
+(an experiment, not a build) takes 13 cycles, 3.1 ns. Going chunk by
+chunk, which the four arrays needed past 2048 cells, changes no time now
+up to 65,536 cells and is gone.
+
+Parallel: only `convolve`'s (and `convolve.cells`') two forward
+transforms, each with its own cells and roots. Not within a transform: a
+pass reads what the pass before wrote, the groups of one pass share no
+cell but write the one array, which has one owner (halving it for two
+tasks copies it), and a stage's roots are a chain.
 
 The fft check runs the kernel on the module and executes tests for both
 signs, scalar and wrong lengths, and circular convolution with a delayed
