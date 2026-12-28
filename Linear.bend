@@ -10,7 +10,7 @@ import ../bend-collections/src/math/f64.bend as D
 #   normal_equations(cols, y, w)   weighted normal equations (X^T W X, X^T W y),
 #                                  accumulated in point order i = 0..m-1, four
 #                                  entries a pass on flat columns (normal_kernel_tree:
-#                                  the entries as jobs in parallel halves)
+#                                  the entries as jobs in a tree of halves)
 #   bounded_linear(cols, y, w, ps) active-set bounded weighted linear least squares
 #                                  (Fixed, Free, Limited bounds)
 #
@@ -116,14 +116,16 @@ def columns_finite(cols: List<&2, List<&2, D.F64>>) -> Bool:
     case Nil{}:
       True{}
     case Con{c, t}:
-      here rest = all_finite(c) columns_finite(t)
+      here = all_finite(c)
+      rest = columns_finite(t)
       here && rest
 
 def design_fits(+cols: List<&2, List<&2, D.F64>>, +m: Nat, w: List<&2, D.F64>) -> Bool:
   fits(List.length(&2, List<&2, D.F64>, cols)) && Nat.is_eq(List.length(&2, D.F64, w), m) && columns_fit(cols, m)
 
 def valid_data(cols: List<&2, List<&2, D.F64>>, y: List<&2, D.F64>, +w: List<&2, D.F64>) -> Bool:
-  left right = columns_finite(cols) all_finite(y)
+  left = columns_finite(cols)
+  right = all_finite(y)
   left && right && all_finite(w) && Bool.not(any_negative(w))
 
 def all_params_finite(ps: List<&2, Param>) -> Bool:
@@ -668,7 +670,7 @@ def gaussj(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Resul
   +dim_ok = fits(n) && Nat.is_eq(List.length(&2, D.F64, a_list), Nat.mul(n, n)) && Nat.is_eq(List.length(&2, D.F64, b_list), n)
   gaussj_checked(dim_ok, Nat.is_eq(n, 0n), n, a_list, b_list)
 
-# ---- Parallel weighted normal equations ----
+# ---- Weighted normal equations ----
 #
 # Each entry A[j, k] (k <= j) and b[j] accumulates in exact point order
 # i = 0..m-1:
@@ -676,7 +678,13 @@ def gaussj(+n: Nat, +a_list: List<&2, D.F64>, +b_list: List<&2, D.F64>) -> Resul
 #   A[j, k] += wt * col_k[i]
 #   b[j]    += y[i] * wt
 # Every entry is independent, so normal_kernel_tree packs them into
-# balanced binary trees and evaluates them in parallel across all cores.
+# balanced binary trees; it evaluated the halves side by side, and on
+# this branch evaluates them one after the other (and columns_finite's
+# checks too): normal_kernel falls back on the tree for columns of uneven
+# lengths, and a def that can reach a fork runs as tasks, not on the
+# stack, once there is more than one thread, with every caller of it (a
+# fit's whole pass, in AASpectra). Not parallel, then, for that reason;
+# a caller with many fits to do is the grain.
 # normal_kernel, what normal_equations and bounded_linear use, runs them
 # one after another instead: a job owns its two columns, so every node of
 # a column is counted and released once a job, which at a fit's sizes (tens
@@ -783,7 +791,8 @@ def eval_a(t: ATree, +w: List<&2, D.F64>) -> List<&2, AVal>:
     case JLeaf{AJob{j, k, cj, ck}}:
       [AVal{j, k, dot_a(cj, ck, w, zero())}]
     case JNode{l, r}:
-      a b = eval_a(l, w) eval_a(r, w)
+      a = eval_a(l, w)
+      b = eval_a(r, w)
       List.append(&2, AVal, a, b)
 
 def eval_b(t: BTree, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> List<&2, D.F64>:
@@ -793,7 +802,8 @@ def eval_b(t: BTree, +y: List<&2, D.F64>, +w: List<&2, D.F64>) -> List<&2, D.F64
     case CLeaf{c}:
       [dot_y(c, y, w, zero())]
     case CNode{l, r}:
-      a b = eval_b(l, y, w) eval_b(r, y, w)
+      a = eval_b(l, y, w)
+      b = eval_b(r, y, w)
       List.append(&2, D.F64, a, b)
 
 def fill_sym(vs: List<&2, AVal>, +nu: U32, a: Array<D.F64>) -> Array<D.F64>:
@@ -1194,7 +1204,8 @@ def normal_kernel_tree(+cols: List<&2, List<&2, D.F64>>, +y: List<&2, D.F64>, +w
   +nu = U32.from_nat(n)
   at = apack(24n, make_a_jobs(cols, 0, [], []))
   bt = bpack(24n, make_b_leaves(cols))
-  av bv = eval_a(at, w) eval_b(bt, y, w)
+  av = eval_a(at, w)
+  bv = eval_b(bt, y, w)
   mat = fill_sym(av, nu, Array.new(D.F64, arr_depth(nn), zero()))
   Normal{dump_f(nn, mat), bv}
 

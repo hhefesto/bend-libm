@@ -28,12 +28,19 @@ import ./Sin.bend as S
 # list); filled puts a kept list in cells, bins makes an answer run's
 # tree.
 #
-# Parallel: convolve's two forward transforms (independent: each has its
-# own cells and its own roots). Not within a transform: a pass reads what
-# the pass before wrote; the groups of one pass share no cell, but they
-# write the one array, which has one owner, and halving it for two tasks
-# copies it, which costs more than the pass; a stage's roots are a chain,
-# each from the one before.
+# Not parallel, on this branch: convolve's two forward transforms are
+# independent (each has its own cells and its own roots) and were made
+# side by side, but a def that can reach a fork runs as tasks, not on the
+# stack, once there is more than one thread, and so does every caller of
+# it; a caller with many transforms to do is the better grain. Measured in
+# AASpectra's fit, which walks stretches of a gradient side by side on 8
+# threads: 1.31 s with the transforms forked and worked in rows (branch
+# fft-cells, 1939fc4), 1.15 s with neither. A caller whose one wide
+# transform is the work takes that branch. Not within a transform here: a
+# pass reads what the pass before wrote; the groups of one pass share no
+# cell, but they write the one array, which has one owner, and halving it
+# for two tasks copies it, which costs more than the pass; a stage's roots
+# are a chain, each from the one before.
 #
 # apply returns None on any other length. Use a bounded depth.
 
@@ -394,7 +401,8 @@ def product(x: Bins, y: Bins) -> Bins:
     case Bin{a} Bin{b}:
       Bin{mul(a, b)}
     case Halves{a, b} Halves{c, d}:
-      l r = product(a, c) product(b, d)
+      l = product(a, c)
+      r = product(b, d)
       Halves{l, r}
     case _ _:
       Invalid{}
@@ -432,7 +440,8 @@ def spectral(+d: Nat, +sz: U32, x: Cells, y: Cells) -> Cells:
 # Circular convolution times N. Callers can keep a spectrum from run
 # and use product / flatten / inverse directly for repeated use.
 def convolve(+forward: Plan, +backward: Plan, xs: List<&2, Z>, ys: List<&2, Z>) -> Maybe<&2, List<&2, Z>>:
-  a b = transform(forward, xs) transform(forward, ys)
+  a = transform(forward, xs)
+  b = transform(forward, ys)
   listed(size(forward), staged(backward, spectral(depth(forward), size(forward), a, b)))
 
 # ---- a caller's cells ----
@@ -498,7 +507,8 @@ def bins(+p: Plan, c: Cells) -> Bins:
 
 # convolve's numbers
 def convolve.cells(+forward: Plan, +backward: Plan, xs: Array<Z>, ys: Array<Z>) -> Cells:
-  a b = apply.cells(forward, xs) apply.cells(forward, ys)
+  a = apply.cells(forward, xs)
+  b = apply.cells(forward, ys)
   apply.product(backward, a, b)
 
 # a list's terms in cells, the term i at cell i (left: the cells not filled)
