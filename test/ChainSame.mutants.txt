@@ -1,0 +1,8 @@
+01	s|chain.back(rest, p, a, Link{p, q, a, b, out}|chain.back(rest, p, a, Link{p, q, b, a, out}|
+02	s|finite(q) \&\& D.lt(x(p), x(q)) \&\& D.is_finite|finite(q) \&\& D.is_finite|
+03	/^def ordered.go/,/^$/s| \&\& D.lt(prev, u)||
+04	/^def chain.seek/,/^$/s|chain.seek(rest, u, chain.next.above(rest, u))|chain.seek(rest, u, True{})|
+05	/^def chain.at/,/^$/s|chain.seek(c, u, chain.next.above(c, u))|chain.seek(c, u, False{})|
+06	/^def chain.back/,/^$/s|+a = D.add(D.mul(t, b), v)|+a = D.add(D.mul(t, v), b)|
+07	/^def chain.forward/,/^$/s|chain.forward(rest, r, advance(prev, q, r), prev <> stack, e)|chain.forward(rest, r, advance(prev, q, r), stack, e)|
+08	/^def chain.next.above/,/^$/s|chain.above(rest, u)|chain.above(c, u)|

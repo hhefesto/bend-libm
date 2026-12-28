@@ -188,6 +188,22 @@
           [ $fail = 0 ] || { grep -h MISMATCH s*.log | head -20; exit 1; }
         '';
 
+        # Spline's chain (fit.chain, chain.at) against its tree (fit, at)
+        # on drawn samples, ends and queries, bit for bit, eight seeds
+        # side by side; it fails too when no case had a spline or all had
+        chain-same = inSource "chain-same" [ pkgs.clang ] ''
+          (cd test && bend ChainSame.bend -o ../s)
+          pids=""
+          for s in 1 2 3 4 5 6 7 8; do
+            ./s 20000 $((s * 104729)) > s$s.log 2>&1 &
+            pids="$pids $!"
+          done
+          fail=0
+          for p in $pids; do wait $p || fail=1; done
+          tail -qn1 s*.log
+          [ $fail = 0 ] || { grep -h MISMATCH s*.log | head -20; exit 1; }
+        '';
+
         # Show.digits' short way (a decimal of few digits: a product, a
         # rounding and a quotient of doubles) against its exact way (the
         # big naturals) on drawn doubles, four seeds side by side; it

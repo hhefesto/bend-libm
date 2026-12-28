@@ -420,6 +420,23 @@ interval index in O(log n); share the result of fit across parallel queries.
 The `spline` check exercises a clamped cubic on an irregular grid, a
 natural arch, extrapolation and rejected inputs; it is not an error bound.
 
+For queries that rise (a curve taken at a grid's x, one after the other)
+the index is not needed: `fit.chain(samples, left, right)` answers the
+same spline as a `Chain`, its segments in x order, each `Link{left,
+right, low, high, rest}` holding its two samples and their curvatures
+(the same eliminations and substitutions in the same order as `fit`: the
+same bits, and `None` exactly when `fit` answers `None`). A caller keeps
+its place and steps to `rest` while the next segment's left x is not
+above the query (`chain.above`, `chain.next.above`), then takes
+`cubic.of` on the segment; `chain.at(chain, x)` is that walk from the
+first segment, `at`'s answer bit for bit. The chain is made without the
+tree's branches or the list the tree is packed from, and its fit only
+reads the samples to check their order. The `chain-same` check
+(`test/ChainSame.bend <count> <seed>`) compares the two on drawn
+samples, ends and queries (repeated, falling and NaN x among them, and
+queries on the knots); `test/chain-mutants.sh` plants the mistakes of
+`test/ChainSame.mutants.txt` in `Spline.bend` and expects each caught.
+
 ## Complex 3×3 matrices
 
 `Complex3.M` has three rows of three `Fft.Z` values. These are binary64,

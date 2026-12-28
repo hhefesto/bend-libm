@@ -164,15 +164,19 @@ def fit(xs: List<&2, Sample>, +l: End, +r: End) -> Maybe<&2, Spline>:
 def weight(+a: D.F64) -> D.F64:
   D.sub(D.mul(D.mul(a, a), a), a)
 
-def cubic(p: Sample, q: Sample, c: D.F64, d: D.F64, +u: D.F64) -> D.F64:
-  Sample{+v, y} = p
-  Sample{+w, z} = q
+# the cubic through (v, y) and (w, z) with curvatures c and d, at u
+def cubic.of(+v: D.F64, y: D.F64, +w: D.F64, z: D.F64, c: D.F64, d: D.F64, +u: D.F64) -> D.F64:
   +h = D.sub(w, v)
   +a = D.div(D.sub(w, u), h)
   +b = D.div(D.sub(u, v), h)
   linear = D.add(D.mul(a, y), D.mul(b, z))
   bend = D.add(D.mul(weight(a), c), D.mul(weight(b), d))
   D.add(linear, D.div(D.mul(bend, D.mul(h, h)), six()))
+
+def cubic(p: Sample, q: Sample, c: D.F64, d: D.F64, +u: D.F64) -> D.F64:
+  Sample{v, y} = p
+  Sample{w, z} = q
+  cubic.of(v, y, w, z, c, d, u)
 
 # Down the tree to u's segment, the tree only read: the search is in a
 # when left, else in b, so the side is a match and no node is answered
@@ -195,3 +199,99 @@ def at(+s: Spline, +u: D.F64) -> D.F64:
   match s:
     case Spline{h, t}:
       seek(h, True{}, t, t, u)
+
+# ---- the same spline as a chain of its segments ----
+#
+# The tree is for queries in any order. A caller whose queries rise (a
+# curve taken at a grid's x, one after the other) needs no index: it
+# keeps its place among the segments and steps to the right. Chain is
+# the segments in x order, each linked to the next, with the curvatures
+# fit gives them (the same eliminations and substitutions in the same
+# order: the same bits); fit.chain makes it without the tree's branches
+# or the list the tree is packed from. u's segment is the last one whose
+# left x is not above u, the first when u is under them all: the one
+# seek answers (the tree's cuts are the segments' left x, which rise, so
+# its search is for that boundary; a NaN is under nothing and ends in
+# the last segment either way).
+type Chain is Data:
+  Tip{}
+  Link{left: Sample, right: Sample, low: D.F64, high: D.F64, rest: Chain}
+
+# whether u is under the chain's first left x (no segment: it is)
+def chain.above(+c: Chain, +u: D.F64) -> Bool:
+  match c:
+    case Tip{}:
+      True{}
+    case Link{Sample{v, y}, q, a, b, rest}:
+      D.lt(u, v)
+
+# whether u is under the left x of the segment after the chain's first
+# (none after it: it is), so that the first is u's when u is not under it
+def chain.next.above(+c: Chain, +u: D.F64) -> Bool:
+  match c:
+    case Tip{}:
+      True{}
+    case Link{p, q, a, b, rest}:
+      chain.above(rest, u)
+
+def chain.back(rows: List<&2, Row>, +q: Sample, +b: D.F64, out: Chain, ok: Bool) -> Maybe<&2, Chain>:
+  match rows:
+    case Nil{}:
+      match ok:
+        case False{}:
+          None{}
+        case True{}:
+          Some{out}
+    case Con{Row{+p, t, v}, rest}:
+      +a = D.add(D.mul(t, b), v)
+      chain.back(rest, p, a, Link{p, q, a, b, out}, ok && D.is_finite(a))
+
+def chain.forward(xs: List<&2, Sample>, +q: Sample, +prev: Row, stack: List<&2, Row>, e: End) -> Maybe<&2, Chain>:
+  match xs:
+    case Nil{}:
+      +b = last(prev, q, e)
+      chain.back(prev <> stack, q, b, Tip{}, D.is_finite(b))
+    case Con{+r, rest}:
+      chain.forward(rest, r, advance(prev, q, r), prev <> stack, e)
+
+# ordered, the samples only read: a loop that stops at the first one out
+# of order
+def ordered.go(+xs: List<&2, Sample>, +prev: D.F64, ok: Bool) -> Bool:
+  match xs ok:
+    case Nil{} ok:
+      ok
+    case Con{Sample{+u, +v}, t} True{}:
+      ordered.go(t, u, D.is_finite(u) && D.is_finite(v) && D.lt(prev, u) && D.is_finite(D.sub(u, prev)))
+    case _ _:
+      False{}
+
+def chain.valid(p: Sample, +q: Sample, rest: List<&2, Sample>, l: End, r: End, ok: Bool) -> Maybe<&2, Chain>:
+  match ok:
+    case False{}:
+      None{}
+    case True{}:
+      chain.forward(rest, q, first(p, q, l), [], r)
+
+# fit's spline as a chain: None exactly when fit answers None
+def fit.chain(xs: List<&2, Sample>, +l: End, +r: End) -> Maybe<&2, Chain>:
+  match xs:
+    case Con{+p, Con{+q, +rest}}:
+      ok = valid(l) && valid(r) && finite(p) && ordered.go(rest, x(q), finite(q) && D.lt(x(p), x(q)) && D.is_finite(D.sub(x(q), x(p))))
+      chain.valid(p, q, rest, l, r, ok)
+    case _:
+      None{}
+
+# (here: the chain's first segment is u's)
+def chain.seek(+c: Chain, +u: D.F64, here: Bool) -> D.F64:
+  match c here:
+    case Tip{} _:
+      D.of_bits(2146959360, 0) # no segment, unreachable from fit.chain
+    case Link{Sample{v, y}, Sample{w, z}, a, b, rest} True{}:
+      cubic.of(v, y, w, z, a, b, u)
+    case Link{p, q, a, b, rest} False{}:
+      chain.seek(rest, u, chain.next.above(rest, u))
+
+# the spline at u, from the chain's first segment on: at's answer, by a
+# walk (for a query alone; rising queries keep their place)
+def chain.at(+c: Chain, +u: D.F64) -> D.F64:
+  chain.seek(c, u, chain.next.above(c, u))
