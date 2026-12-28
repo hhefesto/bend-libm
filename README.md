@@ -57,14 +57,23 @@ and writes each cell once for two stages, four cells and four butterflies
 a group (the stage of half size 1 goes alone first when the depth is
 odd). The butterflies are the old ones, each with its own operands in its
 own order; only the order among butterflies that share no cell changed.
+Two stages' roots are made in one loop, a root of each a turn (the
+outermost stage's beside all the others', which are one root fewer): a
+chain waits for its last root, two chains do not wait for each other.
 `test/FftSame.bend` holds every answer to the tree transform's bits
-(`test/FftOld.bend`) at depths 0 to 14, on drawn doubles and on doubles
-half of which are zeros of either sign. Twenty-two planted mistakes, a
-line each (a root's rounding reassociated, a first root of (1, -0), a
-group's wrong root or cell, a pass too few or too many, a wrong size let
-through, ...), each fail it (`test/fft-mutants.sh` plants the lines of
-`test/FftSame.mutants.txt`, side by side); the (1, -0) one did only once
-the zeros were among the draws.
+(`test/FftOld.bend`) at depths 0 to 14, on drawn doubles, on doubles
+half of which are zeros of either sign, and on terms that are all zeros
+with signs by the index; a caller's cells also tiled (below) in 4, 16
+and 64 rows whatever the depth. Forty-nine planted mistakes, a line each
+(a root's rounding reassociated, a first root of (1, -0), a group's wrong
+root or cell, a pass too few or too many, a wrong size let through, rows
+or chunks in the wrong order, a table's halves swapped, ...), each fail
+it (`test/fft-mutants.sh` plants the lines of `test/FftSame.mutants.txt`,
+side by side). Two did only once the draws were made for them: the
+(1, -0) first root of the outermost stage needed zeros among the draws,
+and the (1, -0) first root of an inner stage in a row's table needed
+terms all zeros with signs by the index (drawn signs, mostly +0 after a
+few sums, hid it).
 
 A caller that makes its terms one by one need not make lists:
 `Fft.blank(d)` is 2^d cells of zeros to write the terms in (term i at
@@ -81,23 +90,78 @@ gives, for a reader that shares it. Their numbers are `apply`'s and
 
 Measured with bendbis's machine doubles and clang -O3 on one thread.
 `test/FftLoop.bend` (transforms in place on the same cells), nanoseconds
-a butterfly, on four arrays of words as before (16d230e) and now: 8.7
-and 6.7 at 1024 cells, 9.1 and 6.5 at 4096, 9.4 and 6.5 at 8192, 9.6 and
-6.4 at 16,384, 10.1 and 6.3 at 65,536 (158 and 85 instructions a
-butterfly at 4096). A 4096-term convolution of lists
+a butterfly, on four arrays of words as before (16d230e), on one array
+(0b1d390) and now, two chains of roots a loop: 8.7, 6.7 and 6.5 at 1024
+cells, 9.1, 6.5 and 6.2 at 4096, 9.4, 6.5 and 6.4 at 8192, 9.6, 6.4 and
+6.2 at 16,384, 10.1, 6.3 and 6.2 at 65,536 (158 and 85 instructions a
+butterfly at 4096, before the roots' change). A 4096-term convolution of lists
 (`test/FftBench.bend`, 0.33 ms of it drawing the terms): 8.9 ms as lists
-and trees, 1.05 ms on four arrays of words, 0.81 ms now. About half of a
+and trees, 1.05 ms on four arrays of words, 0.81 ms on one array. About half of a
 butterfly's 27 cycles is the NaN check bendbis's native double
 operations make after each operation: the emitted C without those lines
 (an experiment, not a build) takes 13 cycles, 3.1 ns. Going chunk by
 chunk, which the four arrays needed past 2048 cells, changes no time now
 up to 65,536 cells and is gone.
 
-Parallel: only `convolve`'s (and `convolve.cells`') two forward
-transforms, each with its own cells and roots. Not within a transform: a
-pass reads what the pass before wrote, the groups of one pass share no
-cell but write the one array, which has one owner (halving it for two
-tasks copies it), and a stage's roots are a chain.
+Parallel: `convolve`'s (and `convolve.cells`') two forward transforms,
+each with its own cells and roots; and, from 4096 cells on, the
+transform itself, tiled. An array has one owner, so the work is cut in
+arrays: R rows (4 at 4096 cells, 16 from 8192 on), the row b the terms
+b S to (b + 1) S - 1, which are the cells of the same low bits. The
+stages of half size below R join rows at the same place in each, with
+one root for two whole rows: they go first, two stages a pass over four
+arrays, on the rows cut in 4 chunks, a chunk's tiles (a chunk of each
+row) one piece of work. The other stages stay inside a row: its cells go
+to their bit-reversed places and it runs the passes above with a table
+of its own roots, dealt from the stages' chains as they are made; a row
+is one piece of work. The butterflies, their operands and their roots
+are the one-array transform's, so are the numbers (`FftSame` runs both).
+Side by side: the chunks, and beside them the two halves of the rows'
+tables (the outermost stage's roots; all the others'); then the rows,
+and the four-arrays-into-one of each level but the last. One after the
+other: the terms into tiles, the tiles from chunks to rows, the last
+four arrays into one (the array given and the array answered have one
+owner each), and each chain of roots (the outermost stage's is half of
+all the roots: 37 of the 754 microseconds at 16,384 cells that no thread
+shortens). `apply.cells.by` and `apply.product.by` take the split
+(`Whole{}`, or `Tiled{h, k}`: 4^h rows in 2^k chunks) from a caller that
+knows its threads; a program cannot ask how many it has, so `apply.cells`
+chooses by the size alone.
+
+Microseconds a transform (`test/fft-threads.sh` on `test/FftLoop.bend`,
+the least of 5 runs, an 8-core 16-thread Ryzen 7 3700X; cpu time over
+wall time in the last column, at 16 threads):
+
+| cells | one array | 1 thread | 2 | 4 | 8 | 16 | cpu |
+|---|---|---|---|---|---|---|---|
+| 2048 | 78 | 78 | 78 | 78 | 79 | 79 | 1.0 |
+| 4096 | 166 | 171 | 101 | 75 | 90 | 111 | 13.8 |
+| 8192 | 362 | 374 | 215 | 138 | 148 | 166 | 13.8 |
+| 16,384 | 754 | 783 | 432 | 318 | 287 | 305 | 13.3 |
+| 32,768 | 1637 | 1672 | 902 | 664 | 578 | 609 | 10.1 |
+| 65,536 | 3469 | 3578 | 1906 | 1359 | 1117 | 1281 | 8.0 |
+
+So 1.6 to 1.8 times faster on 2 threads, 2.2 to 2.6 on 4, 1.8 to 3.1
+on 8, 1.5 to 2.7 on 16, and 2 to 4 percent slower on one thread than in
+one array (the tiles, tables and rows are copies the one array does not
+make; before the roots' two chains a loop the one array took what the
+tiled transform takes now). The parallel runs vary by a tenth from run
+to run. What bounds the gain is mostly bendbis's scheduler, measured
+with loops that touch no memory (a balanced tree of equal leaves, 0.5 ms
+of work in all): 2 leaves run 1.25 times faster on any number of
+threads, 4 leaves 1.9 times, 8 leaves 3.3 times on 8 threads, 16 leaves
+4.6 times, 64 leaves 5.5 times (7 times on 16 threads); the forks cost
+whatever the work is (a 64-cell transform tiled in 16 rows: 17
+microseconds on one thread, 26 on 2, 47 on 8), so a transform has two
+trees of them and no more; 16 leaves of a microsecond gain nothing (of
+11 microseconds they do); a tree that is not two halves of the same
+shape loses (the tables as one piece beside four chunks: 385
+microseconds on 16 threads where two halves take 305); and every thread
+spins while it has no work, so the cpu time is the thread count's.
+Sixteen chunks instead of 4, or 64 rows, were slower at every size
+measured (more small arrays; 64 rows 851 microseconds on one thread at
+16,384 cells). The products of `apply.product` are made one after the
+other as the terms go into tiles.
 
 The fft check runs the kernel on the module and executes tests for both
 signs, scalar and wrong lengths, and circular convolution with a delayed

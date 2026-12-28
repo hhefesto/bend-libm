@@ -8,7 +8,9 @@ import ../../bend-collections/src/math/f64.bend as D
 # 14 on drawn doubles (signs, 64 binades) and on doubles half of which are
 # zeros of either sign, and the wrong lengths (an odd
 # depth has the pass of one stage before its passes of two, an even one
-# has not); then the same for a caller's cells, against the old lists.
+# has not); then the same for a caller's cells, against the old lists,
+# these also tiled (4, 16 and 64 rows) whatever the depth; and terms that
+# are all zeros of drawn signs, at every depth.
 
 def next(+s: U32) -> U32:
   U32.add(U32.mul(s, 1664525), 1013904223)
@@ -157,6 +159,24 @@ def old.times(xs: List<&2, O.Z>, ys: Maybe<&2, List<&2, O.Z>>) -> Maybe<&2, List
     case Some{zs}:
       Some{old.mul(xs, zs)}
 
+# tiled, whatever the depth: 4, 16 and 64 rows, in 1 chunk to as many as
+# a row has cells (from 4096 cells on the calls above are tiled too, by
+# Fft's own choice)
+def rows(+d: Nat, +n: Nat, +xs: List<&2, F.Z>, +ys: List<&2, F.Z>) -> Bool:
+  +f = F.plan(d, tau())
+  +b = F.plan(d, D.neg(tau()))
+  +g = O.plan(d, tau())
+  +c = O.plan(d, D.neg(tau()))
+  r1 = same.cells(n, F.apply.cells.by(F.Tiled{1n, 0n}, f, arr(d, xs)), O.apply(g, old(xs)))
+  r2 = same.cells(n, F.apply.cells.by(F.Tiled{2n, 0n}, b, arr(d, ys)), O.apply(c, old(ys)))
+  r3 = same.cells(n, F.apply.product.by(F.Tiled{1n, 1n}, b, F.apply.cells.by(F.Tiled{2n, 2n}, f, arr(d, xs)), F.apply.cells.by(F.Tiled{1n, 3n}, f, arr(d, ys))), O.inverse(c, O.flatten(O.product(O.run(g, old(xs)), O.run(g, old(ys))), Some{[]})))
+  r4 = same.cells(n, F.apply.product.by(F.Tiled{2n, 4n}, f, F.filled(f, xs), F.apply.cells.by(F.Tiled{3n, 1n}, b, arr(d, ys))), O.inverse(g, old.times(old(xs), O.apply(c, old(ys)))))
+  r5 = same.cells(n, F.apply.cells.by(F.Tiled{3n, 2n}, f, arr(d, xs)), O.apply(g, old(xs)))
+  r6 = same.cells(n, F.apply.cells.by(F.Tiled{2n, 20n}, b, arr(d, ys)), O.apply(c, old(ys)))
+  r7 = same.cells(n, F.apply.cells.by(F.Tiled{1n, 20n}, f, arr(d, ys)), O.apply(g, old(ys)))
+  r8 = same.cells(n, F.apply.product.by(F.Tiled{3n, 0n}, b, F.apply.cells.by(F.Tiled{0n, 3n}, f, arr(d, xs)), F.apply.cells.by(F.Tiled{3n, 20n}, f, arr(d, ys))), O.inverse(c, O.flatten(O.product(O.run(g, old(xs)), O.run(g, old(ys))), Some{[]})))
+  Bool.and(Bool.and(Bool.and(r1, r2), Bool.and(r3, r4)), Bool.and(Bool.and(r5, r6), Bool.and(r7, r8)))
+
 def on.cells(+d: Nat, +n: Nat, +xs: List<&2, F.Z>, +ys: List<&2, F.Z>) -> Bool:
   +f = F.plan(d, tau())
   +b = F.plan(d, D.neg(tau()))
@@ -168,7 +188,7 @@ def on.cells(+d: Nat, +n: Nat, +xs: List<&2, F.Z>, +ys: List<&2, F.Z>) -> Bool:
   r4 = same.cells(n, F.apply.product(b, F.apply.cells(f, arr(d, xs)), F.apply.cells(f, arr(d, ys))), O.inverse(c, O.flatten(O.product(O.run(g, old(xs)), O.run(g, old(ys))), Some{[]})))
   r5 = same.cells(n, F.apply.product(f, F.filled(f, xs), F.apply.cells(b, arr(d, ys))), O.inverse(g, old.times(old(xs), O.apply(c, old(ys)))))
   r6 = same(F.flatten(F.bins(b, F.convolve.cells(f, b, arr(d, xs), arr(d, ys))), Some{[]}), O.flatten(O.run(c, Maybe.default(&2, List<&2, O.Z>, O.flatten(O.product(O.run(g, old(xs)), O.run(g, old(ys))), Some{[]}), [])), Some{[]}))
-  Bool.and(Bool.and(Bool.and(r1, r2), Bool.and(r3, r4)), Bool.and(r5, r6))
+  Bool.and(Bool.and(Bool.and(r1, r2), Bool.and(r3, r4)), Bool.and(Bool.and(r5, r6), rows(d, n, xs, ys)))
 
 def at.cells(+d: Nat, +n: Nat, +s: U32) -> Bool:
   a b = on.cells(d, n, zs(n, s), zs(n, U32.add(s, 4321))) on.cells(d, n, zs.holes(n, U32.add(s, 31)), zs.holes(n, U32.add(s, 4352)))
@@ -190,7 +210,9 @@ def wrong.cells(+d: Nat, +e: Nat, +n: Nat) -> Bool:
   r3 = Bool.and(refused(F.filled(f, zs(n, 9))), refused(F.apply.product(b, F.filled(f, zs(n, 10)), F.apply.cells(f, F.blank(d)))))
   r4 = refused(F.apply.product(b, F.apply.cells(f, F.blank(d)), F.apply.cells(f, F.blank(e))))
   r5 = none(F.flatten(F.bins(f, F.apply.cells(f, F.blank(e))), Some{[]}))
-  Bool.and(Bool.and(r1, r2), Bool.and(Bool.and(r3, r4), r5))
+  r6 = Bool.and(refused(F.apply.cells.by(F.Tiled{1n, 1n}, f, F.blank(e))), refused(F.apply.cells.by(F.Tiled{2n, 2n}, f, F.blank(e))))
+  r7 = Bool.and(refused(F.apply.product.by(F.Tiled{1n, 1n}, b, F.filled(f, zs(n, 11)), F.apply.cells(f, F.blank(d)))), refused(F.apply.product.by(F.Tiled{2n, 2n}, b, F.apply.cells(f, F.blank(d)), F.apply.cells(f, F.blank(e)))))
+  Bool.and(Bool.and(r1, r2), Bool.and(Bool.and(r3, r4), Bool.and(r5, Bool.and(r6, r7))))
 
 def depths.cells(d: Nat, +s: U32) -> Bool:
   match d:
@@ -222,6 +244,39 @@ def small(d: Nat, +s: U32) -> Bool:
       a b = more(60n, 1n+p, Nat.pow(2n, 1n+p), s) small(p, next(next(s)))
       Bool.and(a, b)
 
+# ---- nothing but zeros ----
+
+# Where every term is a zero, every number on the way is one, and an
+# answer's signs are what the signs of the zeros in the roots and the
+# order of each sum made them: at every depth, lists and cells. A sum of
+# zeros is -0 only when both are, and a +0 hides what came before it, so
+# drawn signs tell little (they did not tell a stage's first root (1, -0)
+# from (1, +0) in a row's table); the signs here go by the index: the
+# real part -0 where the index has none of a's bits, the imaginary part
+# -0 where it has all of b's (a = 0: every real part; b = 1: every other
+# imaginary part, which does tell it).
+def zs.signs(n: Nat, +i: U32, +a: U32, +b: U32) -> List<&2, F.Z>:
+  match n:
+    case 0n:
+      []
+    case 1n+p:
+      F.Z{D.zero(U32.is_zero(U32.and(i, a))), D.zero(U32.is_eq(U32.and(i, b), b))} <> zs.signs(p, U32.add(i, 1), a, b)
+
+# (s: the other list's masks are drawn)
+def nothing.at(+d: Nat, +n: Nat, +a: U32, +b: U32, +s: U32) -> Bool:
+  x y = on(d, zs.signs(n, 0, a, b), zs.signs(n, 0, U32.div(next(s), 65536), U32.div(next(next(s)), 65536))) on.cells(d, n, zs.signs(n, 0, a, b), zs.signs(n, 0, U32.div(next(s), 65536), U32.div(next(next(s)), 65536)))
+  Bool.and(x, y)
+
+# the depths 0 to d
+def nothing(d: Nat, +s: U32) -> Bool:
+  match d:
+    case 0n:
+      Bool.and(nothing.at(0n, 1n, 0, 1, s), nothing.at(0n, 1n, 1, 0, next(s)))
+    case 1n++p:
+      +n = Nat.pow(2n, 1n+p)
+      x y = nothing.at(1n+p, n, 0, 1, s) nothing.at(1n+p, n, U32.div(next(s), 65536), 2, U32.add(s, 99))
+      Bool.and(Bool.and(x, y), nothing(p, next(next(s))))
+
 def word(ok: Bool, name: String) -> String:
   match ok:
     case True{}:
@@ -232,13 +287,14 @@ def word(ok: Bool, name: String) -> String:
 def said(all: Bool, failed: String) -> IO(Unit):
   match all:
     case True{}:
-      IO.print("Fft: the old transform's bits at depths 0 to 14 (apply, run, convolve, product; a caller's cells: apply.cells, convolve.cells, apply.product, filled, bins), zeros of either sign, wrong lengths and sizes refused")
+      IO.print("Fft: the old transform's bits at depths 0 to 14 (apply, run, convolve, product; a caller's cells: apply.cells, convolve.cells, apply.product, filled, bins; tiled in 4, 16 and 64 rows), zeros of either sign, terms all zeros, wrong lengths and sizes refused")
     case False{}:
       IO.die(Unit, 1, "Fft differs from FftOld:" ++ failed)
 
-# (the three parts are independent: side by side)
+# (the four parts are independent: side by side)
 def main() -> IO(Unit):
   +lists = depths(14n, 2026)
   +cells = depths.cells(14n, 4052)
   +zeros = small(6n, 777)
-  said(Bool.and(lists, Bool.and(cells, zeros)), word(lists, "lists") ++ word(cells, "a caller's cells") ++ word(zeros, "zeros at the small depths"))
+  +nulls = nothing(14n, 31337)
+  said(Bool.and(Bool.and(lists, cells), Bool.and(zeros, nulls)), word(lists, "lists") ++ word(cells, "a caller's cells") ++ word(zeros, "zeros at the small depths") ++ word(nulls, "terms all zeros"))
