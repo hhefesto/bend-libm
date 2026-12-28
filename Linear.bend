@@ -139,22 +139,22 @@ def all_params_finite(ps: List<&2, Param>) -> Bool:
 
 # ---- Array helpers (power-of-two linear arrays) ----
 
-def arr_depth_step(small: Bool, +d: Nat, +cap: Nat, +need: Nat, rec: Nat -> Nat -> Nat) -> Nat:
-  match small:
-    case True{}:
-      rec(Nat.add(d, 1n), Nat.add(cap, cap))
-    case False{}:
-      d
+# No closure in these loops (a loop's next step used to be a lambda its
+# step applied): a def that applies a closure is run as tasks, not on the
+# stack, once the program forks anywhere and has more than one thread, and
+# so is every caller of it, which was every fit. The step answers the
+# loop's next state instead.
 
-def arr_depth_go(fuel: Nat, +d: Nat, +cap: Nat, +need: Nat) -> Nat:
-  match fuel:
-    case 0n:
+# small: cap is still under need
+def arr_depth_go(fuel: Nat, small: Bool, +d: Nat, +cap: Nat, +need: Nat) -> Nat:
+  match fuel small:
+    case 1n+p True{}:
+      arr_depth_go(p, Nat.is_lt(Nat.add(cap, cap), need), Nat.add(d, 1n), Nat.add(cap, cap), need)
+    case _ _:
       d
-    case 1n+p:
-      arr_depth_step(Nat.is_lt(cap, need), d, cap, need, nd => nc => arr_depth_go(p, nd, nc, need))
 
 def arr_depth(+need: Nat) -> Nat:
-  arr_depth_go(24n, 0n, 1n, need)
+  arr_depth_go(24n, Nat.is_lt(1n, need), 0n, 1n, need)
 
 def load_f_go(xs: List<&2, D.F64>, +i: U32, a: Array<D.F64>) -> Array<D.F64>:
   match xs:
@@ -166,20 +166,24 @@ def load_f_go(xs: List<&2, D.F64>, +i: U32, a: Array<D.F64>) -> Array<D.F64>:
 def load_f(+d: Nat, xs: List<&2, D.F64>) -> Array<D.F64>:
   load_f_go(xs, 0, Array.new(D.F64, d, zero()))
 
-def dump_f_step(r: Array<D.F64> & D.F64, rest: Array<D.F64> -> List<&2, D.F64> -> List<&2, D.F64>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
+# a dump's state: the array, and what was read of it, the last first
+type Dump is Type:
+  Dump{a: Array<D.F64>, acc: List<&2, D.F64>}
+
+def dump_f_put(r: Array<D.F64> & D.F64, acc: List<&2, D.F64>) -> Dump:
   match r:
     case (a, v):
-      rest(a, v <> acc)
+      Dump{a, v <> acc}
 
-def dump_f_go(rem: Nat, +i: U32, a: Array<D.F64>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
-  match rem:
-    case 0n:
+def dump_f_go(rem: Nat, +i: U32, st: Dump) -> List<&2, D.F64>:
+  match rem st:
+    case 0n Dump{a, acc}:
       List.reverse(&2, D.F64, acc)
-    case 1n+p:
-      dump_f_step(Array.get(D.F64, a, i), a1 => acc1 => dump_f_go(p, U32.add(i, 1), a1, acc1), acc)
+    case 1n+p Dump{a, acc}:
+      dump_f_go(p, U32.add(i, 1), dump_f_put(Array.get(D.F64, a, i), acc))
 
 def dump_f(+n: Nat, a: Array<D.F64>) -> List<&2, D.F64>:
-  dump_f_go(n, 0, a, [])
+  dump_f_go(n, 0, Dump{a, []})
 
 def swap_f_finish(+i: U32, +j: U32, vi: D.F64, r: Array<D.F64> & D.F64) -> Array<D.F64>:
   match r:
@@ -1347,15 +1351,15 @@ def predict_go(vals: List<&2, D.F64>, cols: List<&2, List<&2, D.F64>>, acc: List
     case _ _:
       acc
 
-def diag_go(rem: Nat, +n: U32, +i: U32, a: Array<D.F64>, acc: List<&2, D.F64>) -> List<&2, D.F64>:
-  match rem:
-    case 0n:
+def diag_go(rem: Nat, +n: U32, +i: U32, st: Dump) -> List<&2, D.F64>:
+  match rem st:
+    case 0n Dump{a, acc}:
       List.reverse(&2, D.F64, acc)
-    case 1n+p:
-      dump_f_step(Array.get(D.F64, a, U32.add(U32.mul(i, n), i)), a1 => acc1 => diag_go(p, n, U32.add(i, 1), a1, acc1), acc)
+    case 1n+p Dump{a, acc}:
+      diag_go(p, n, U32.add(i, 1), dump_f_put(Array.get(D.F64, a, U32.add(U32.mul(i, n), i)), acc))
 
 def diag(+n: Nat, inv: List<&2, D.F64>) -> List<&2, D.F64>:
-  diag_go(n, U32.from_nat(n), 0, load_f(arr_depth(Nat.mul(n, n)), inv), [])
+  diag_go(n, U32.from_nat(n), 0, Dump{load_f(arr_depth(Nat.mul(n, n)), inv), []})
 
 def scatter_var(act: List<&2, Bool>, vs: List<&2, D.F64>) -> List<&2, D.F64>:
   match act:
